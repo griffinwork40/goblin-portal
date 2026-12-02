@@ -41,6 +41,7 @@ final class PreferencesWindow: NSWindowController {
     // visible effect on current macOS (no-op in both renderers on recent releases).
     // The key is still parsed from config.json (fail-soft) and warned on.
     let rendererPopup    = NSPopUpButton()
+    let titlebarPopup    = NSPopUpButton()
 
     // MARK: - Config string tables
     //
@@ -141,6 +142,11 @@ final class PreferencesWindow: NSWindowController {
         let rendRaw = dict["renderer"] as? String ?? PreferencesSeed.defaultRendererName
         let rendTitle = Renderer.named(rendRaw)?.configName ?? PreferencesSeed.defaultRendererName
         rendererPopup.selectItem(withTitle: rendTitle)
+
+        // Titlebar — absent key seeds from TitlebarStyle.standard.rawValue ("standard").
+        let tbRaw = dict["titlebar"] as? String ?? PreferencesSeed.defaultTitlebarName
+        let tbTitle = TitlebarStyle.named(tbRaw)?.rawValue ?? PreferencesSeed.defaultTitlebarName
+        titlebarPopup.selectItem(withTitle: tbTitle)
     }
 
     // MARK: - Save
@@ -246,6 +252,9 @@ final class PreferencesWindow: NSWindowController {
 
         // Renderer — use the canonical config name; no literal fallback.
         d["renderer"] = rendererPopup.titleOfSelectedItem ?? PreferencesSeed.defaultRendererName
+
+        // Titlebar — use the canonical config name; no literal fallback.
+        d["titlebar"] = titlebarPopup.titleOfSelectedItem ?? PreferencesSeed.defaultTitlebarName
 
         return d
     }

@@ -54,12 +54,15 @@ SRC_THEME="Sources/GoblinPortal/ThemeValues.swift"
 # rosePine, both referenced in ThemePalette.all — the extension must be compiled
 # together with ThemeValues.swift or the linker cannot resolve those members.
 SRC_THEME_EXT="Sources/GoblinPortal/ThemeValues+CommunityPresets.swift"
+# TitlebarStyle.swift provides TitlebarStyle.standard.rawValue, referenced by
+# PreferencesSeed.defaultTitlebarName — must be compiled together.
+SRC_TITLEBAR="Sources/GoblinPortal/TitlebarStyle.swift"
 HARNESS="Scripts/check-preferences-apply-harness.swift"
 
 command -v swiftc >/dev/null 2>&1 || {
     echo "error: swiftc not found — no Swift toolchain on PATH." >&2; exit 2
 }
-for f in "$SRC_DIFF" "$SRC_CURSOR" "$SRC_RENDERER" "$SRC_THEME" "$SRC_THEME_EXT" "$HARNESS"; do
+for f in "$SRC_DIFF" "$SRC_CURSOR" "$SRC_RENDERER" "$SRC_THEME" "$SRC_THEME_EXT" "$SRC_TITLEBAR" "$HARNESS"; do
     [[ -f "$f" ]] || {
         echo "error: $f not found — did the file move?" >&2; exit 2
     }
@@ -76,7 +79,7 @@ cp "$HARNESS" "$TMP/main.swift"
 # ---------------------------------------------------------------------------
 if ! swiftc -o "$TMP/prefsapply" \
         "$SRC_DIFF" "$SRC_CURSOR" "$SRC_RENDERER" "$SRC_THEME" "$SRC_THEME_EXT" \
-        "$TMP/main.swift" 2>"$TMP/compile.log"; then
+        "$SRC_TITLEBAR" "$TMP/main.swift" 2>"$TMP/compile.log"; then
     echo "error: harness would not compile against shipped sources." >&2
     echo "  If this names AppKit, PreferencesDiff.swift is no longer Foundation-only" >&2
     echo "  — that is the regression, not a compile flag issue." >&2
@@ -109,7 +112,7 @@ fi
 
 if ! swiftc -o "$TMP/prefsapply_mutated" \
         "$MUTATED" "$SRC_CURSOR" "$SRC_RENDERER" "$SRC_THEME" "$SRC_THEME_EXT" \
-        "$TMP/main.swift" 2>"$TMP/compile_mutated.log"; then
+        "$SRC_TITLEBAR" "$TMP/main.swift" 2>"$TMP/compile_mutated.log"; then
     echo "error: mutated harness would not compile — check the sed pattern." >&2
     grep -E 'error' "$TMP/compile_mutated.log" | head -5 | sed 's/^/    /' >&2
     exit 2

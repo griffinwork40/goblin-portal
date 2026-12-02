@@ -81,6 +81,10 @@ enum PreferencesSeed {
     /// the value, so a drift between this constant and `AppConfig.defaultFontSize` shows
     /// up as a gate failure rather than a silent mismatch.
     static let defaultFontSize: Double = 14
+
+    /// The config-name of the default titlebar style (`TitlebarStyle.standard.rawValue`).
+    /// **Not** a literal: if the default changes, this follows automatically.
+    static let defaultTitlebarName: String = TitlebarStyle.standard.rawValue
 }
 
 // MARK: - Changed-key detection
@@ -185,6 +189,16 @@ enum PreferencesDiff {
         return o != n
     }
 
+    // MARK: Titlebar
+
+    /// True when the titlebar style changed.  Both sides fall back to `PreferencesSeed.defaultTitlebarName`
+    /// so "key absent" == "key set to the default" and generates no write.
+    static func titlebarChanged(from old: [String: Any], to new: [String: Any]) -> Bool {
+        let o = old["titlebar"] as? String ?? PreferencesSeed.defaultTitlebarName
+        let n = new["titlebar"] as? String ?? PreferencesSeed.defaultTitlebarName
+        return o != n
+    }
+
     // MARK: Aggregate
 
     /// Returns the set of top-level config key names whose preference-controlled values
@@ -208,6 +222,7 @@ enum PreferencesDiff {
         if optionAsMetaChanged(from: old, to: new){ keys.insert("optionAsMeta") }
         if fontThickenChanged(from: old, to: new) { keys.insert("fontThicken") }
         if rendererChanged(from: old, to: new)    { keys.insert("renderer") }
+        if titlebarChanged(from: old, to: new)    { keys.insert("titlebar") }
         return keys
     }
 }
