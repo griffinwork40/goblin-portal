@@ -24,6 +24,7 @@ extension PreferencesWindow {
         let sizeRow       = makeRow(label: "Font Size:",   control: makeSizeContainer())
         let cursorRow     = makeRow(label: "Cursor:",      control: cursorPopup)
         let rendererRow   = makeRow(label: "Renderer:",    control: rendererPopup)
+        let titlebarRow   = makeRow(label: "Titlebar:",    control: titlebarPopup)
         // thickenRow removed (#152): fontThicken may have no visible effect on current macOS.
 
         // — Terminal section —
@@ -36,7 +37,7 @@ extension PreferencesWindow {
         // Main stack — vertical, full-width rows.
         let stack = NSStackView(views: [
             makeSectionHeader("Appearance"),
-            themeRow, familyRow, sizeRow, cursorRow, rendererRow,
+            themeRow, familyRow, sizeRow, cursorRow, rendererRow, titlebarRow,
             makeSectionHeader("Terminal"),
             scrollbackRow, metaRow,
         ])
@@ -106,6 +107,10 @@ extension PreferencesWindow {
         // Renderer
         rendererPopup.removeAllItems()
         rendererPopup.addItems(withTitles: ["coretext", "metal"])
+
+        // Titlebar
+        titlebarPopup.removeAllItems()
+        titlebarPopup.addItems(withTitles: ["standard", "compact"])
     }
 
     // MARK: - Factory helpers

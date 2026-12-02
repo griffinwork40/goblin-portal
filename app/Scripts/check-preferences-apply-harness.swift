@@ -54,6 +54,14 @@ if themeSeed != ThemePalette.classicRepaired.name {
          + "but ThemePalette.classicRepaired.name is '\(ThemePalette.classicRepaired.name)'")
 }
 
+// Case S5: titlebar seed derives from TitlebarStyle.standard.rawValue.
+let titlebarSeed = PreferencesSeed.defaultTitlebarName
+if titlebarSeed != TitlebarStyle.standard.rawValue {
+    fail("S5 titlebar seed",
+         "PreferencesSeed.defaultTitlebarName is '\(titlebarSeed)', "
+         + "but TitlebarStyle.standard.rawValue is '\(TitlebarStyle.standard.rawValue)'")
+}
+
 // Case S4: CursorStyle.configName round-trips via named(_:) for all 6 cases.
 for style in CursorStyle.allCases {
     guard let round = CursorStyle.named(style.configName) else {
@@ -84,6 +92,7 @@ let defaultsProposed: [String: Any] = [
     "scrollback":  PreferencesSeed.defaultScrollback,
     "optionAsMeta": PreferencesSeed.defaultOptionAsMeta,
     "fontThicken": PreferencesSeed.defaultFontThicken,
+    "titlebar":    PreferencesSeed.defaultTitlebarName,
 ]
 let defaultsChanged = PreferencesDiff.changedKeys(from: [:], to: defaultsProposed)
 if !defaultsChanged.isEmpty {
@@ -138,6 +147,12 @@ if d6 != ["optionAsMeta"] {
     fail("D6 optionAsMeta-only change", "changedKeys = \(d6.sorted()), expected [\"optionAsMeta\"]")
 }
 
+// D7: changing only titlebar → {"titlebar"}
+let d7 = PreferencesDiff.changedKeys(from: [:], to: ["titlebar": "compact"])
+if d7 != ["titlebar"] {
+    fail("D7 titlebar-only change", "changedKeys = \(d7.sorted()), expected [\"titlebar\"]")
+}
+
 // MARK: - Unrelated key preservation
 
 // Case P1: changedKeys must not surface user-added keys it does not manage.
@@ -159,6 +174,7 @@ if bad == 0 {
     print("  ok  seed: renderer from Renderer.default.configName (not 'coretext')")
     print("  ok  seed: cursor from CursorStyle.default.configName (not 'block')")
     print("  ok  seed: theme from ThemePalette.classicRepaired.name")
+    print("  ok  seed: titlebar from TitlebarStyle.standard.rawValue")
     print("  ok  seed: CursorStyle.configName round-trips via named(_:) for all 6 cases")
     print("  ok  no-op: empty {} vs {} → no changed keys")
     print("  ok  no-op: default-value dict vs {} → no changed keys")
@@ -169,8 +185,9 @@ if bad == 0 {
     print("  ok  diff: theme-only change → {theme}")
     print("  ok  diff: fontThicken-only change → {fontThicken}")
     print("  ok  diff: optionAsMeta-only change → {optionAsMeta}")
+    print("  ok  diff: titlebar-only change → {titlebar}")
     print("  ok  preserve: unrelated keys not surfaced in changedKeys")
-    print("\nall preferences-apply cases passed (4 seed + 3 no-op + 6 diff + 1 preserve)")
+    print("\nall preferences-apply cases passed (5 seed + 3 no-op + 7 diff + 1 preserve)")
 } else {
     print("\n\(bad) preferences-apply case(s) FAILED")
 }
