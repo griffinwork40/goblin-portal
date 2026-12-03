@@ -18,7 +18,7 @@ CONFIG="${1:-debug}"
 BIN_NAME="GoblinPortal"
 APP_NAME="Goblin Portal"
 BUNDLE_ID="com.griffinlong.goblin-portal"
-VERSION="1.27.1"
+VERSION="1.28.0"
 
 cd "$(dirname "$0")/.."
 ROOT="$(pwd)"
