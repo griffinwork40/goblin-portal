@@ -21,16 +21,6 @@ import Metal
 import MetalKit
 import SwiftTerm
 
-// Same posture as check-metal-renderer.sh — accessory policy, window offscreen.
-// No focus is stolen, no Dock icon, no menu bar.
-let app = NSApplication.shared
-app.setActivationPolicy(.accessory)
-
-guard MTLCreateSystemDefaultDevice() != nil else {
-    print("RESULT env_fail NO_METAL_DEVICE")
-    exit(0)
-}
-
 // --- helpers -------------------------------------------------------------------
 // A simple TerminalViewDelegate that discards all callbacks. We feed the terminal
 // buffer directly via feed() so we do not need a real pty.
@@ -41,7 +31,7 @@ class SilentDelegate: NSObject, LocalProcessTerminalViewDelegate {
     func processTerminated(source: TerminalView, exitCode: Int32?) {}
 }
 
-func makeView() -> LocalProcessTerminalView {
+@MainActor func makeView() -> LocalProcessTerminalView {
     let v = LocalProcessTerminalView(frame: NSRect(x: 0, y: 0, width: 960, height: 480))
     let d = SilentDelegate()
     // Hold delegate alive for the view's lifetime inside this function scope.
@@ -50,7 +40,7 @@ func makeView() -> LocalProcessTerminalView {
     return v
 }
 
-func makeWindow(view: NSView) -> NSWindow {
+@MainActor func makeWindow(view: NSView) -> NSWindow {
     let win = NSWindow(
         contentRect: NSRect(x: -20000, y: -20000, width: 960, height: 480),
         styleMask: [.titled, .closable],
@@ -86,54 +76,8 @@ func stats(_ name: String, _ a: [Double]) {
                  name, median, p95, mean, meanEx10))
 }
 
-let payload = buildPayload()
-let FRAMES = 150
-
-// --- CoreText measurement -------------------------------------------------------
-let ctView = makeView()
-let ctWin = makeWindow(view: ctView)
-// Let the view settle into the window before timing.
-RunLoop.current.run(until: Date().addingTimeInterval(0.3))
-
-// Prime the cache with the payload once before timing.
-// feed(byteArray:) takes ArraySlice<UInt8>; payload[...] converts [UInt8] to a slice.
-ctView.feed(byteArray: payload[...])
-RunLoop.current.run(until: Date().addingTimeInterval(0.1))
-
-var ctSamples: [Double] = []
-for _ in 0..<FRAMES {
-    // 20 ms untimed gap: lets CoreText's backing store settle between frames.
-    RunLoop.current.run(until: Date().addingTimeInterval(0.02))
-    ctView.feed(byteArray: payload[...])
-    let t0 = CFAbsoluteTimeGetCurrent()
-    ctView.display()       // synchronous: draw(_:) runs on the calling thread
-    let t1 = CFAbsoluteTimeGetCurrent()
-    ctSamples.append((t1 - t0) * 1000.0)
-}
-
-ctWin.orderOut(nil)
-RunLoop.current.run(until: Date().addingTimeInterval(0.1))
-
-// --- Metal measurement ----------------------------------------------------------
-let mtView = makeView()
-let mtWin = makeWindow(view: mtView)
-RunLoop.current.run(until: Date().addingTimeInterval(0.3))
-
-var threw = "none"
-do {
-    try mtView.setUseMetal(true)
-} catch {
-    threw = "\(error)"
-}
-RunLoop.current.run(until: Date().addingTimeInterval(0.2))
-
-if !mtView.isUsingMetalRenderer {
-    print("RESULT env_fail METAL_UNAVAILABLE threw=\(threw)")
-    exit(0)
-}
-
 // Locate the MTKView that setUseMetal installed as a subview.
-func findMTKView(in parent: NSView) -> MTKView? {
+@MainActor func findMTKView(in parent: NSView) -> MTKView? {
     for sub in parent.subviews {
         if let mtk = sub as? MTKView { return mtk }
         if let found = findMTKView(in: sub) { return found }
@@ -141,36 +85,99 @@ func findMTKView(in parent: NSView) -> MTKView? {
     return nil
 }
 
-guard let mtkView = findMTKView(in: mtView) else {
-    print("RESULT env_fail NO_MTKVIEW")
-    exit(0)
-}
+// --- entry point ---------------------------------------------------------------
+// Top-level code in a standalone swiftc main.swift runs on the main thread but is
+// not annotated @MainActor.  MainActor.assumeIsolated tells the compiler what the
+// runtime already guarantees.  Same pattern as check-cell-snap.sh and
+// check-file-tree-ops-harness.swift.
+MainActor.assumeIsolated {
+    // Same posture as check-metal-renderer.sh — accessory policy, window offscreen.
+    // No focus is stolen, no Dock icon, no menu bar.
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
 
-mtView.feed(byteArray: payload[...])
-RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+    guard MTLCreateSystemDefaultDevice() != nil else {
+        print("RESULT env_fail NO_METAL_DEVICE")
+        exit(0)
+    }
 
-var mtSamples: [Double] = []
-for _ in 0..<FRAMES {
-    // 20 ms untimed gap: lets Metal's drawable pool recycle so the timed interval
-    // measures GPU encoding cost, not vsync wait. Without the gap, draw() blocks
-    // for ~8.3 ms on a 120 Hz display waiting for a free drawable (issue #137, bug 2).
-    RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+    let payload = buildPayload()
+    let FRAMES = 150
+
+    // --- CoreText measurement ---------------------------------------------------
+    let ctView = makeView()
+    let ctWin = makeWindow(view: ctView)
+    // Let the view settle into the window before timing.
+    RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+
+    // Prime the cache with the payload once before timing.
+    // feed(byteArray:) takes ArraySlice<UInt8>; payload[...] converts [UInt8] to a slice.
+    ctView.feed(byteArray: payload[...])
+    RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+
+    var ctSamples: [Double] = []
+    for _ in 0..<FRAMES {
+        // 20 ms untimed gap: lets CoreText's backing store settle between frames.
+        RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        ctView.feed(byteArray: payload[...])
+        let t0 = CFAbsoluteTimeGetCurrent()
+        ctView.display()       // synchronous: draw(_:) runs on the calling thread
+        let t1 = CFAbsoluteTimeGetCurrent()
+        ctSamples.append((t1 - t0) * 1000.0)
+    }
+
+    ctWin.orderOut(nil)
+    RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+
+    // --- Metal measurement ------------------------------------------------------
+    let mtView = makeView()
+    let mtWin = makeWindow(view: mtView)
+    RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+
+    var threw = "none"
+    do {
+        try mtView.setUseMetal(true)
+    } catch {
+        threw = "\(error)"
+    }
+    RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+
+    if !mtView.isUsingMetalRenderer {
+        print("RESULT env_fail METAL_UNAVAILABLE threw=\(threw)")
+        exit(0)
+    }
+
+    guard let mtkView = findMTKView(in: mtView) else {
+        print("RESULT env_fail NO_MTKVIEW")
+        exit(0)
+    }
+
     mtView.feed(byteArray: payload[...])
-    let t0 = CFAbsoluteTimeGetCurrent()
-    mtkView.draw()         // synchronous MTKView draw: encodes + commits the frame
-    let t1 = CFAbsoluteTimeGetCurrent()
-    mtSamples.append((t1 - t0) * 1000.0)
+    RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+
+    var mtSamples: [Double] = []
+    for _ in 0..<FRAMES {
+        // 20 ms untimed gap: lets Metal's drawable pool recycle so the timed interval
+        // measures GPU encoding cost, not vsync wait. Without the gap, draw() blocks
+        // for ~8.3 ms on a 120 Hz display waiting for a free drawable (issue #137, bug 2).
+        RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        mtView.feed(byteArray: payload[...])
+        let t0 = CFAbsoluteTimeGetCurrent()
+        mtkView.draw()         // synchronous MTKView draw: encodes + commits the frame
+        let t1 = CFAbsoluteTimeGetCurrent()
+        mtSamples.append((t1 - t0) * 1000.0)
+    }
+
+    mtWin.orderOut(nil)
+
+    // --- report ----------------------------------------------------------------
+    stats("coretext", ctSamples)
+    stats("metal",    mtSamples)
+
+    let ctMedian = ctSamples.sorted()[ctSamples.count / 2]
+    let mtMedian = mtSamples.sorted()[mtSamples.count / 2]
+    let ratio = ctMedian / mtMedian   // > 1.0 means Metal is faster; tie is ~1.0
+
+    print(String(format: "RESULT ct_median_ms=%.3f mt_median_ms=%.3f ratio=%.3f frames=%d",
+                 ctMedian, mtMedian, ratio, FRAMES))
 }
-
-mtWin.orderOut(nil)
-
-// --- report --------------------------------------------------------------------
-stats("coretext", ctSamples)
-stats("metal",    mtSamples)
-
-let ctMedian = ctSamples.sorted()[ctSamples.count / 2]
-let mtMedian = mtSamples.sorted()[mtSamples.count / 2]
-let ratio = ctMedian / mtMedian   // > 1.0 means Metal is faster; tie is ~1.0
-
-print(String(format: "RESULT ct_median_ms=%.3f mt_median_ms=%.3f ratio=%.3f frames=%d",
-             ctMedian, mtMedian, ratio, FRAMES))

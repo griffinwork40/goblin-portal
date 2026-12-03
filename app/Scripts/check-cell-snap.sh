@@ -13,14 +13,21 @@
 # the defect cannot exist on one scale, so a single-scale machine exits 2, never 0.
 #
 # Cases:
-#   1 FALSIFICATION: a stock LocalProcessTerminalView (no hook), font set on the high-scale
-#     screen, window moved to the low-scale one, MUST be misaligned — otherwise this gate cannot see the bug
-#     at this font size and its passes below would mean nothing (exit 1, "BLIND").
+#   1 INFORMATIONAL: a stock LocalProcessTerminalView (no hook), font set on the high-scale
+#     screen, window moved to the low-scale one. Originally required to be misaligned as the
+#     gate's falsification control, but upstream SwiftTerm absorbed the re-snap behaviour at
+#     the 2026-10-27 re-vendor (c3436be), so stock now aligns and the control no longer
+#     discriminates. A passing case 1 prints a note; falsification is via --falsify.
 #   2 GoblinPortalTerminalView, font set on the high-scale screen, window moved to the
 #     low-scale one: cellWidth*scale is a whole pixel (THE case — the only one that went
 #     red when the fix was stubbed out).
 #   3 moved back to the high-scale screen: re-snapped, still a whole pixel.
 #   4 detached-then-attached on the low-scale screen: aligned.
+#
+# --falsify: APFS-clones app/, stubs out resnapCellGridIfNeeded in the clone, rebuilds,
+#   and runs case 2 against the mutated objects. Case 2 must FAIL — the view no longer
+#   re-snaps, so its cell grid is fractional after a hi->lo move. If it passes, the gate
+#   is blind to the fix and exits 1.
 #
 # What does NOT discriminate, stated rather than hidden (found by stubbing the re-snap out:
 # only case 2 went red). Case 3 is the benign direction — 11.5pt is 23px at 2x with or
@@ -36,6 +43,7 @@
 set -uo pipefail
 QUIET="${QUIET:-0}"
 say() { [[ "$QUIET" == "1" ]] || echo "$@"; }
+FALSIFY=0; [[ "${1:-}" == "--falsify" ]] && FALSIFY=1
 
 cd "$(dirname "$0")/.."
 ROOT="$(pwd)"
@@ -109,14 +117,19 @@ MainActor.assumeIsolated {
         print("\(ok ? "ok  " : "FAIL") \(name): \(detail)"); if !ok { bad += 1 }
     }
 
-    // 1 — FALSIFICATION: stock SwiftTerm, font set on the high-scale screen, window moved to
-    // the low-scale one (a window dragged from the laptop to the monitor). Must be misaligned.
+    // 1 — INFORMATIONAL: stock SwiftTerm, font set on the high-scale screen, window moved to
+    // the low-scale one. Upstream absorbed the re-snap, so stock now aligns and this case no
+    // longer discriminates. Falsification is via --falsify (APFS-clone mutant on case 2).
     let plain = LocalProcessTerminalView(frame: NSRect(x: 0, y: 0, width: 900, height: 500))
     let w1 = window(on: hi); w1.contentView?.addSubview(plain); pump()
     plain.font = font
     move(w1, to: lo)
     let (pOK, pD) = aligned(plain, w1)
-    report(!pOK && w1.backingScaleFactor == ls, "1 stock view misaligned after hi->lo move (else gate is BLIND)", pD)
+    if pOK {
+        print("note  1 stock view aligned (upstream absorbed re-snap) — falsification via --falsify: \(pD)")
+    } else {
+        report(w1.backingScaleFactor == ls, "1 stock view misaligned after hi->lo move", pD)
+    }
 
     // 2 — the fix, same sequence.
     let fixed = GoblinPortalTerminalView(frame: NSRect(x: 0, y: 0, width: 900, height: 500))
@@ -152,8 +165,76 @@ fi
 
 out="$("$TMP/cellsnap" 2>&1)"; status=$?
 say "$out"
-if [[ $status -eq 0 ]]; then exit 0; fi
 if [[ $status -eq 2 ]] || ! grep -q 'ok  \|FAIL ' <<<"$out"; then
   echo "error: harness could not judge (exit $status) — treating as environmental." >&2; exit 2
 fi
-exit 1
+if [[ $status -ne 0 ]]; then exit 1; fi
+if [[ "$FALSIFY" -eq 0 ]]; then exit 0; fi
+
+# --- falsification (--falsify) ---------------------------------------------------
+# APFS-clone app/, stub out resnapCellGridIfNeeded so the view never re-snaps, rebuild,
+# and run case 2 against the mutated objects.  Case 2 must FAIL — the neutered view's
+# cell grid stays fractional after a hi->lo move.  If the mutant passes, the gate cannot
+# see the fix and its green above means nothing.
+#
+# WHY A CLONE MUTANT INSTEAD OF THE OLD STOCK-SWIFTTERM CONTROL (case 1):
+# Upstream SwiftTerm absorbed the re-snap at the 2026-10-27 re-vendor (c3436be), so
+# stock aligns cells and the control no longer discriminates.  The clone mutant removes
+# the APP-SIDE fix, which is the only code this gate is supposed to guard.
+say ""
+say "==> falsification: cloning app/ and stubbing resnapCellGridIfNeeded …"
+CLONE="$TMP/clone"
+mkdir -p "$CLONE"
+cp -cR "$ROOT" "$CLONE/app" 2>/dev/null || cp -R "$ROOT" "$CLONE/app"
+# vendor/ lives at the repo root (one level above app/); the clone needs it for swift build.
+ln -sfn "$(cd "$ROOT/.." && pwd)/vendor" "$CLONE/vendor"
+
+CELLSNAP_MUT="$CLONE/app/Sources/GoblinPortal/GoblinPortalTerminalView+CellSnap.swift"
+CELLSNAP_SHIP="$ROOT/Sources/GoblinPortal/GoblinPortalTerminalView+CellSnap.swift"
+# Insert an early return so resnapCellGridIfNeeded becomes a no-op.
+python3 -c "
+import sys
+src = open(sys.argv[1]).read()
+old = 'func resnapCellGridIfNeeded() {\n        guard let scale'
+new = 'func resnapCellGridIfNeeded() { return  // mutant: neutered\n        guard let scale'
+if old not in src:
+    print('error: mutant pattern not found in clone', file=sys.stderr); sys.exit(2)
+open(sys.argv[1], 'w').write(src.replace(old, new, 1))
+" "$CELLSNAP_MUT"
+grep -q 'mutant: neutered' "$CELLSNAP_MUT" || { echo "error: mutation did not apply." >&2; exit 2; }
+grep -q 'mutant: neutered' "$CELLSNAP_SHIP" && { echo "error: SHIPPED source was modified." >&2; exit 2; }
+say "  mutant: resnapCellGridIfNeeded neutered in clone"
+
+say "  building clone (this takes a moment) …"
+pushd "$CLONE/app" >/dev/null
+if ! swift build "${BFLAGS[@]}" >/dev/null 2>&1; then
+  echo "error: clone would not build." >&2; swift build "${BFLAGS[@]}" 2>&1 | grep -E 'error' | head -5 >&2; exit 2
+fi
+CLONE_TOBJ="$(find "$CLONE/app/.build/out/Intermediates.noindex" -type d \
+  -path '*/Debug/GoblinPortal-p.build/Objects-normal/*' 2>/dev/null -print -quit)"
+CLONE_PRODUCTS="$CLONE/app/.build/out/Products/Debug"
+[[ -n "$CLONE_TOBJ" && -f "$CLONE_TOBJ/GoblinPortalTerminalView+CellSnap.o" ]] || {
+  echo "error: clone objects not found." >&2; exit 2; }
+popd >/dev/null
+
+# Recompile the same harness against the clone's objects.
+CLONE_OBJS=$(ls "$CLONE_TOBJ"/*.o | grep -v '/main\.o$' | tr '\n' ' ')
+if ! swiftc -o "$TMP/cellsnap_mutant" "$TMP/main.swift" \
+    -I "$CLONE_TOBJ" -I "$CLONE_PRODUCTS" -I "$CLONE_PRODUCTS/include" -L "$CLONE_PRODUCTS" \
+    $CLONE_OBJS "$CLONE_PRODUCTS/SwiftTerm.o" -framework AppKit 2>"$TMP/mutant_compile.log"; then
+  echo "error: mutant harness would not compile." >&2
+  grep -E 'error' "$TMP/mutant_compile.log" | head -10 | sed 's/^/    /' >&2; exit 2
+fi
+
+mout="$("$TMP/cellsnap_mutant" 2>&1)"; mstatus=$?
+say "  mutant run:"
+say "$mout" | sed 's/^/    /'
+if [[ $mstatus -eq 2 ]]; then
+  echo "error: mutant run was environmental (exit 2) — control inconclusive." >&2; exit 2
+elif [[ $mstatus -eq 0 ]]; then
+  say "  FAIL: mutant PASSED — the gate cannot detect the absence of the re-snap fix"; exit 1
+elif ! grep -q 'FAIL 2 ' <<<"$mout"; then
+  say "  FAIL: WRONG-CASE — mutant failed but not on case 2"; exit 1
+fi
+say "  ok   mutant failed case 2 as required — falsification confirmed"
+exit 0
