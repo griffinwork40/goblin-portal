@@ -43,6 +43,8 @@ jobs:
     # skip straight past them while CI stayed green.
     runs-on: macos-26
     timeout-minutes: 30
+    permissions:
+      contents: read
 
     steps:
       - uses: actions/checkout@v5
@@ -51,6 +53,14 @@ jobs:
         run: |
           swift --version
           sw_vers
+
+      # Informational: how far has upstream SwiftTerm drifted from the pin? Emits a
+      # ::warning annotation when >50 commits behind and ::notice otherwise. Never fails
+      # the build — a network blip or missing gh auth degrades to a skip, not red CI.
+      - name: Vendor drift check
+        working-directory: app
+        continue-on-error: true
+        run: ./Scripts/monitor-vendor-drift.sh
 
       # vendor/ is gitignored and Package.swift names it as a path dependency, so this must
       # happen before anything can compile. It also verifies the result against the pin, so
