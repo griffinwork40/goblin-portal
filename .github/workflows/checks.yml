@@ -43,6 +43,8 @@ jobs:
     # skip straight past them while CI stayed green.
     runs-on: macos-26
     timeout-minutes: 30
+    permissions:
+      contents: read
 
     steps:
       - uses: actions/checkout@v5
@@ -58,7 +60,7 @@ jobs:
       - name: Vendor drift check
         working-directory: app
         continue-on-error: true
-        run: ./Scripts/check-vendor-drift.sh
+        run: ./Scripts/monitor-vendor-drift.sh
 
       # vendor/ is gitignored and Package.swift names it as a path dependency, so this must
       # happen before anything can compile. It also verifies the result against the pin, so

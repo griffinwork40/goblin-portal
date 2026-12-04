@@ -1,5 +1,5 @@
 #!/bin/bash
-# check-vendor-drift.sh — informational: how far has upstream SwiftTerm drifted
+# monitor-vendor-drift.sh — informational: how far has upstream SwiftTerm drifted
 # from the vendored pin?
 #
 # Reads the pin SHA from patches/swiftterm/SwiftTerm.pin, queries the GitHub API
