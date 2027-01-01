@@ -83,7 +83,7 @@ MUTANTS=(
   'hidden-keeps-working@StepsPanelController@HIDDEN-SLEEPS@let live = placement != .none && view.window?.isVisible == true@let live = true'
   'selection-jumps@StepsPanelController@NEWEST-STAYS-CHOSEN@        pinned = selectedStep?.id\n        refreshActions()@        pinned = view.table.selectedRow > 0 ? selectedStep?.id : nil\n        refreshActions()'
   'escape-switches-tab@SpaceViewController+StepsPanel@BACK-TO-FILE@        if let last = panel.lastOutside, last.window@        if let pane = panel.pane { bringForward(pane); return }\n        if let last = panel.lastOutside, last.window'
-  'list-squeezed@StepsPanelView@LIST-HEIGHT 600x345@{ 64 * style.textScale }@{ 0 }'
+  'list-squeezed@StepsPanelView@LIST-HEIGHT 1100x215@{ 64 * style.textScale }@{ 0 }'
   'system-rows@StepsPanelControls@ACCESSIBLE-ROWS@    override func accessibilityChildren() -> [Any]? { rowElements() }\n@'
   'icon-announced@StepsPanelControls@ACCESSIBLE-ONCE@    override func isAccessibilityElement() -> Bool { false }@    override func isAccessibilityElement() -> Bool { true }\n    override func accessibilityRole() -> NSAccessibility.Role? { .image }'
   'spoken-name-cut@StepsPanelPolicy@ACCESSIBLE-ROWS@title(step, whole: true)@title(step)'

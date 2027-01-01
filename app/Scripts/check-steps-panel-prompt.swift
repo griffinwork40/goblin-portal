@@ -203,7 +203,8 @@ import SwiftTerm
     first.run("cd '\(deep)'")
     first.run("false"); first.run("nosuchcommand")
     first.run("cd \(args[1])")
-    view.table.selectRowIndexes([1], byExtendingSelection: false)
+    first.run("(exit 146)")  // the longest state line there is, so something has to give way
+    view.table.selectRowIndexes([2], byExtendingSelection: false)
     pump(1.2)
     check("LONG-NOTE", view.notice.stringValue.hasPrefix("This ran in ") && view.notice.stringValue.count < 220,
           view.notice.stringValue)
