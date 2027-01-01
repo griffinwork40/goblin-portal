@@ -44,11 +44,12 @@ extension TerminalPane {
         env.append("TERM_PROGRAM=GoblinPortal")
         env.append("TERM_PROGRAM_VERSION=0.1")
         appendShellIntegrationEnv(&env)  // GOBLIN_PORTAL_INTEGRATION — see TerminalPane+ShellIntegration
+        let onStepMark = beginSteps(environment: &env)  // fresh token — see TerminalPane+Steps
         startedShellName = URL(fileURLWithPath: config.shell).resolvingSymlinksInPath().lastPathComponent
         view.startProcess(executable: config.shell, args: ["-l"],
             environment: env, currentDirectory: directory)
         applyCursorStyle(config.cursorStyle)
-        registerShellIntegration()       // OSC 133 — see TerminalPane+ShellIntegration
+        registerShellIntegration(onStepMark: onStepMark)  // OSC 133 — see TerminalPane+ShellIntegration
     }
 
     /// The cwd to hand the shell, or nil to let it inherit the app's.

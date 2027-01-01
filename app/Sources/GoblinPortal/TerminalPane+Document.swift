@@ -93,6 +93,7 @@ extension TerminalPane: SpaceDocument {
     /// is what keeps this honest.
     func documentWillClose() {
         stopAgentActivityTimer()  // tear down before pty cleanup
+        endSteps()  // stops the step timer
         view.setProcessOutputHandler(nil)  // remove parse-thread callback
         view.smoothScroll.invalidate()
         guard view.process.running else { return }

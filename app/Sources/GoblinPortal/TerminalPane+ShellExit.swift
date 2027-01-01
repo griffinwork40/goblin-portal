@@ -25,6 +25,7 @@ extension TerminalPane {
     }
 
     func shellDidExit(waitStatus: Int32?) {
+        endSteps()  // a running step is interrupted; this shell's token stops working
         let decision = ShellExitPolicy.decide(waitStatus: waitStatus, mode: config.closeOnShellExit)
         if ProcessInfo.processInfo.environment["GOBLIN_PORTAL_DIAG"] != nil {
             FileHandle.standardError.write(Data("[diag] shell-exit: \(ShellExitPolicy.exitDescription(waitStatus: waitStatus)) → \(decision)\n".utf8))

@@ -12,6 +12,9 @@
 #            Goblin Portal's parser keys on the first byte, so those parse as-is).
 #            We emit our own ONLY when that feature is off or unknown (fish 3.x),
 #            because two D's per command would report every command twice.
+#   Command steps — fish's native marks carry no token, so they can never become a
+#            step. When fish marks prompts itself we send a separate pair, `133;GC` and
+#            `133;GD`, which the status-dot parser ignores; otherwise our C/D carry it.
 #
 # How to install — add to ~/.config/fish/config.fish:
 #
@@ -117,9 +120,59 @@ if test "$TERM_PROGRAM" = GoblinPortal; and status is-interactive; and not set -
         _gp_osc "7;file://$hostname"(string escape --style=url -- $PWD)
     end
 
+    # ── command steps ─────────────────────────────────────────────────────────
+    # A random token per shell launch, taken out of the environment so children do not
+    # inherit it. Why, and what it does not protect against: StepMark.swift.
+    if set -q GOBLIN_PORTAL_STEP_TOKEN
+        set -gu _gp_step_token $GOBLIN_PORTAL_STEP_TOKEN
+        set -e GOBLIN_PORTAL_STEP_TOKEN
+    end
+    set -gu _gp_step_seq 0
+
+    # Print the step fields for the command line in $argv[1]. A line fish keeps out of
+    # its history (leading space, private mode, fish_should_add_to_history) is reported
+    # without its text.
+    function _gp_step_fields
+        set -l out ";gpt=$_gp_step_token;gpn=$_gp_step_seq;gpd="(string escape --style=url -- $PWD)
+        if string match -q ' *' -- $argv[1]; or set -q fish_private_mode
+            or begin
+                functions -q fish_should_add_to_history
+                and not fish_should_add_to_history $argv[1] >/dev/null
+            end
+            echo "$out;gph=1"
+            return
+        end
+        set -l text (string sub -l 2048 -- $argv[1] | string collect)
+        set out "$out;gpc="(string escape --style=url -- $text)
+        if test (string length -- $argv[1]) -gt 2048
+            set out "$out;gpx=1"
+        end
+        echo $out
+    end
+
+    if test $_gp_emit_133 = 0; and set -q _gp_step_token
+        function _gp_step_preexec --on-event fish_preexec
+            set -g _gp_step_seq (math $_gp_step_seq + 1)
+            _gp_osc "133;GC"(_gp_step_fields $argv[1])
+            set -g _gp_step_running 1
+        end
+        function _gp_step_postexec --on-event fish_postexec
+            set -l exit_status $status
+            if set -q _gp_step_running
+                _gp_osc "133;GD;$exit_status;gpt=$_gp_step_token;gpn=$_gp_step_seq"
+                set -e _gp_step_running
+            end
+        end
+    end
+
     if test $_gp_emit_133 = 1
         function _gp_preexec --on-event fish_preexec
-            _gp_osc '133;C'
+            if set -q _gp_step_token
+                set -g _gp_step_seq (math $_gp_step_seq + 1)
+                _gp_osc "133;C"(_gp_step_fields $argv[1])
+            else
+                _gp_osc '133;C'
+            end
             set -g _gp_cmd_running 1
         end
 
@@ -128,7 +181,11 @@ if test "$TERM_PROGRAM" = GoblinPortal; and status is-interactive; and not set -
         function _gp_postexec --on-event fish_postexec
             set -l exit_status $status
             if set -q _gp_cmd_running
-                _gp_osc "133;D;$exit_status"
+                if set -q _gp_step_token
+                    _gp_osc "133;D;$exit_status;gpt=$_gp_step_token;gpn=$_gp_step_seq"
+                else
+                    _gp_osc "133;D;$exit_status"
+                end
                 set -e _gp_cmd_running
             end
         end

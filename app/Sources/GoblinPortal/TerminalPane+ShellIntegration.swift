@@ -120,7 +120,8 @@ extension TerminalPane {
     /// The callback routes through `CommandOutcome.of` — a pure-function policy layer
     /// shared across engine paths — so any engine produces identical status dots from
     /// identical inputs.
-    func registerShellIntegration() {
+    /// `onStepMark` receives every payload for the step log (TerminalPane+Steps.swift).
+    func registerShellIntegration(onStepMark: @escaping @Sendable (ArraySlice<UInt8>) -> Void) {
         let terminal = view.getTerminal()
         let state = ShellIntegration.register(
             on: terminal,
@@ -184,6 +185,7 @@ extension TerminalPane {
                 self.handleCommandStartForTitle()
             }
         }
+        state.onPayload = onStepMark
         // Retain the state for the pane's lifetime. The handler closure already holds
         // a strong reference to `state`, but keeping it here too means the state is
         // reachable for diagnostics and future introspection without traversing the
