@@ -13,12 +13,13 @@
 # --falsify breaks COPIES of the shipped files. A mutant counts only if its declared case
 # fails; one that no longer applies or compiles exits 2.
 #
+# FALSIFY_ONLY="label …" runs only those.
 # EXIT: 0 pass · 1 a case failed or a mutant survived · 2 environment.
 
 set -uo pipefail
 cd "$(dirname "$0")/.."
 SRC="Sources/GoblinPortal"
-FILES=(PasteText PasteAddress PasteCommandParser PasteCommandShapes PasteRiskPolicy PasteDecision
+FILES=(PasteText PasteAddress PasteCommandParser PasteCommandShapes PasteDownloads PasteRiskPolicy PasteDecision
        PasteGuardPolicy ForegroundProcess)
 HARNESS="Scripts/check-paste-hold-harness.swift"
 
@@ -48,8 +49,10 @@ grep -v '^  ok' <<<"$out"
 [[ $status -eq 0 ]] || { [[ $status -eq 1 ]] && exit 1; echo "error: harness died ($status)" >&2; exit 2; }
 [[ "${1:-}" == "--falsify" ]] || exit 0
 
-survived=0
+survived=0 ran=0
 mutant() { # label file case old new
+  [[ -z "${FALSIFY_ONLY:-}" || " $FALSIFY_ONLY " == *" $1 "* ]] || return 0
+  ran=1
   local dir="$TMP/$1" status=0 out
   copy "$dir"
   OLD="$4" NEW="$5" python3 - "$dir/$2.swift" <<'PY' || { echo "  $1: no longer applies" >&2; exit 2; }
@@ -66,10 +69,22 @@ PY
 echo "==> falsification"
 mutant newline-strip-removed PasteText P1 'while let last = s.last, last == "\n"' 'while false, let last = s.last, last == "\n"'
 mutant escape-passes PasteText P2 '} else if kind(source, i) != .plain {' '} else if kind(source, i) != .plain, v != 0x1B {'
-mutant inner-newline-passes PasteText P3 'guard !s.contains("'"'"'"), let joined = joinContinuations(s) else { return result }' 'let joined = joinContinuations(s) ?? s'
+mutant inner-newline-passes PasteText P4 'guard !s.contains("'"'"'"), let joined = joinContinuations(s) else { return (result, lines) }' 'let joined = joinContinuations(s) ?? s'
 mutant curl-pipe-removed PasteRiskPolicy R1 'if call.runsInput || (usesXargs && !call.code.isEmpty) { ran.add(input) }' ''
-mutant outside-rule-inverted PasteDecision D1 'if source == .outside, target == .shellPrompt {' 'if source != .outside, target == .shellPrompt {'
+mutant outside-rule-inverted PasteDecision D1 'guard source == .outside, target.isShell else {' 'guard source != .outside, target.isShell else {'
 mutant first-at-sign PasteAddress H1 'authority.lastIndex(of: "@")' 'authority.firstIndex(of: "@")'
-mutant return-pastes PasteDecision W2 'let returnInserts = bracketed || !hasBreaks' 'let returnInserts = true'
+mutant return-pastes PasteDecision W2 'let returnInserts = facts.isEmpty && (!hasBreaks || delivery == .oneBlock)' 'let returnInserts = true'
 mutant emoji-joiner-flagged PasteText B1 'case 0x200C, 0x200D: return isJoining(s, index) ? .plain : .hidden' 'case 0x200C, 0x200D: return .hidden'
+mutant comment-read-as-script PasteCommandShapes R6 'if word.startsComment { return result }' ''
+mutant proxy-variable-ignored PasteRiskPolicy H4 'rerouted = true }' 'rerouted = false }'
+mutant unknown-option-trusted PasteDownloads H4 '} else if !options.plain.contains(option), !option.hasPrefix("no-") {' '} else if false {'
+mutant option-value-as-site PasteDownloads H5 'noproxy oauth2-bearer' 'oauth2-bearer'
+mutant heredoc-not-lifted PasteCommandParser R8 'if let skip = hereSkip, skip.at == i { i = lines.end(skip.line) } else { i += 1 }' 'i += 1'
+mutant tmux-mode-trusted PasteDecision W8 'self = !target.ownsMode ? .unknown : bracketed' 'self = bracketed'
+mutant tab-kept PasteText P8 '} else if v == 0x09, !keepingTabs {' '} else if false {'
+mutant odd-break-deleted PasteText P8 '} else if isOddBreak(v) {' '} else if false {'
+mutant selector-kept PasteText P8 'return isVariation(s, index) ? .plain : .hidden' 'return .plain'
+mutant long-text-undisclosed PasteDecision W9 '? [onlyFirstPart] : []' '? [] : []'
+mutant words-followed-twice PasteRiskPolicy T3 'texts.append(value)' 'texts.append(value); _ = contents(word)'
+[[ $ran -eq 1 ]] || { echo "error: no mutant ran" >&2; exit 2; }
 exit $survived

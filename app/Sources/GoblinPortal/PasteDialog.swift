@@ -3,8 +3,9 @@
 //  The sheet that shows a paste before it happens. The words come from `PasteNotice`.
 //
 //  KEYS. Escape always cancels. When pasting could start something, Return cancels too and
-//  Command-Return pastes. One button cannot hold two keys, and NSAlert blanks the key of its
-//  default button, so `PasteReviewView` handles plain Return and Escape itself.
+//  Command-Return pastes. NSAlert blanks the key of whichever button it makes the default,
+//  and with two buttons side by side it chose "Paste" over the first one (measured), so
+//  `PasteReviewView` handles all three keys itself and sets the default button.
 //  The text scrolls and is never cut to a preview: a scam's important part is often the end.
 //
 
@@ -16,6 +17,7 @@ enum PasteDialog {
         let (alert, insertResponse) = make(notice)
         if let window {
             alert.beginSheetModal(for: window) { response in done(response == insertResponse) }
+            (alert.accessoryView as? PasteReviewView)?.settle()
         } else {
             done(alert.runModal() == insertResponse)
         }
@@ -33,7 +35,7 @@ enum PasteDialog {
         // The same width in a narrow window: a sheet may be wider than its window, and a
         // narrower box made NSAlert pick its 520pt layout anyway (measured, macOS 27.2).
         let review = PasteReviewView(text: notice.shownText, width: 460)
-        alert.accessoryView = review
+        if !notice.shownText.isEmpty { alert.accessoryView = review }
 
         var insertResponse: NSApplication.ModalResponse?
         func addInsert() {
@@ -46,12 +48,14 @@ enum PasteDialog {
         }
         // The first button is the prominent one.
         if notice.returnInserts { addInsert() }
-        let cancel = alert.addButton(withTitle: "Cancel")
+        let cancel = alert.addButton(withTitle: notice.shownText.isEmpty ? "OK" : "Cancel")
         cancel.keyEquivalent = notice.returnInserts ? "\u{1b}" : "\r"
         if !notice.returnInserts { addInsert() }
         review.cancelButton = cancel
         review.returnButton = notice.returnInserts ? alert.buttons.first : cancel
+        review.insertButton = notice.insertTitle == nil ? nil : alert.buttons.first { $0 !== cancel }
         alert.layout()
+        review.settle()
         return (alert, insertResponse)
     }
 }
@@ -61,6 +65,7 @@ final class PasteReviewView: NSView, NSTextViewDelegate {
     let textView: NSTextView
     weak var cancelButton: NSButton?
     weak var returnButton: NSButton?
+    weak var insertButton: NSButton?
 
     init(text: String, width: CGFloat) {
         let scroll = NSTextView.scrollableTextView()
@@ -86,6 +91,14 @@ final class PasteReviewView: NSView, NSTextViewDelegate {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("PasteReviewView: use init(text:width:)") }
 
+    /// After AppKit's layout: mark the button Return presses, and show the text from its start.
+    /// Laying out a long text left it scrolled to the middle, with the command out of sight.
+    func settle() {
+        if let cell = returnButton?.cell as? NSButtonCell { window?.defaultButtonCell = cell }
+        if let container = textView.textContainer { textView.layoutManager?.ensureLayout(for: container) }
+        textView.scroll(.zero)
+    }
+
     /// Focus on a button or on nothing.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         handle(event) || super.performKeyEquivalent(with: event)
@@ -107,8 +120,11 @@ final class PasteReviewView: NSView, NSTextViewDelegate {
     }
 
     private func handle(_ event: NSEvent) -> Bool {
-        guard event.type == .keyDown,
-              event.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift]) else { return false }
+        guard event.type == .keyDown else { return false }
+        let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        let isReturn = event.keyCode == 36 || event.keyCode == 76
+        if flags == .command, isReturn, let insertButton { insertButton.performClick(nil); return true }
+        guard flags.isEmpty else { return false }
         switch event.keyCode {
         case 53: cancelButton?.performClick(nil)
         case 36, 76: returnButton?.performClick(nil)

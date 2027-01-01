@@ -1,7 +1,8 @@
 //
 //  PasteCommandShapes.swift
-//  Reading one command's arguments: what it downloads and saves, and whether it runs what it
-//  is given. Foundation-only; `PasteRiskPolicy.swift` joins these answers into facts.
+//  Reading one command's arguments: what it starts, and whether it runs what it is given.
+//  Foundation-only; `PasteDownloads.swift` reads the download commands, and
+//  `PasteRiskPolicy.swift` joins these answers into facts.
 //
 //  The distinctions here are what keep everyday commands quiet: `curl … | python3` runs the
 //  download, `curl … | python3 -m json.tool` only formats it.
@@ -23,14 +24,17 @@ enum PasteCommandShapes {
 
     /// Lowercased because the Mac's disk usually ignores case, so `CURL` runs curl.
     static func name(_ text: String) -> String {
-        (text.split(separator: "/").last.map(String.init) ?? text).lowercased()
+        // The one variable that names a shell on every Mac. Others are out of scope.
+        if text == "$SHELL" || text == "${SHELL}" { return "sh" }
+        return (text.split(separator: "/").last.map(String.init) ?? text).lowercased()
     }
 
     // MARK: - Commands that only start another command
 
     private static let wrappers: [String: Set<String>] = [
-        "sudo": ["-u", "-g", "-h", "-p", "-C", "-T", "-U", "-D", "-R"], "doas": ["-u", "-C"],
-        "env": ["-u", "-C", "-P"], "nice": ["-n"], "timeout": ["-k", "-s"], "arch": ["-arch"],
+        "sudo": ["-u", "-g", "-h", "-p", "-C", "-T", "-U", "-D", "-R", "--user", "--group", "--host", "--prompt",
+                 "--close-from", "--command-timeout", "--other-user", "--chdir", "--chroot"],
+        "doas": ["-u", "-C"], "env": ["-u", "-C", "-P", "--unset", "--chdir"], "nice": ["-n"], "timeout": ["-k", "-s"], "arch": ["-arch"],
         "xargs": ["-I", "-n", "-P", "-L", "-E", "-s", "-J", "-R"], "exec": ["-a"], "caffeinate": ["-t", "-w"],
         "nohup": [], "time": [], "command": [], "builtin": [], "noglob": [], "nocorrect": [],
         "if": [], "then": [], "elif": [], "else": [], "while": [], "until": [], "do": [], "!": [],
@@ -78,6 +82,8 @@ enum PasteCommandShapes {
         var result = Interpreter(runsInput: true)
         var rest = args
         while let word = rest.first {
+            // `| bash # I am not a robot`: bash ignores the rest, so it still runs its input.
+            if word.startsComment { return result }
             rest = rest.dropFirst()
             let text = word.text
             if text == "-" || text == "/dev/stdin" || text == "/dev/fd/0" { return result }
@@ -144,72 +150,5 @@ enum PasteCommandShapes {
         case "xxd": return short("r")
         default: return false
         }
-    }
-
-    // MARK: - Downloads
-
-    struct Download {
-        /// nil = the address could not be worked out.
-        var addresses: [PasteAddress?] = []
-        var files: [String] = []
-    }
-
-    private static let curlValueFlags = "oHdAexubcmTFKErwXyYzCPQtUD"
-    private static let wgetValueFlags = "OoaeitTwQPUlARDIXB"
-    private static let longValueOptions: Set<String> = [
-        "output", "output-dir", "output-document", "header", "data", "data-raw", "data-binary",
-        "data-urlencode", "json", "form", "user-agent", "referer", "user", "password", "cookie",
-        "cookie-jar", "max-time", "connect-timeout", "retry", "retry-delay", "retry-max-time",
-        "request", "method", "cacert", "capath", "cert", "key", "proto", "proto-redir",
-        "proto-default", "tls-max", "ciphers", "tls13-ciphers", "max-redirs", "write-out", "range",
-        "limit-rate", "interface", "timeout", "tries", "directory-prefix", "body-data", "post-data",
-    ]
-    /// Any of these can send the request somewhere other than the address shown.
-    private static let redirecting: Set<String> = [
-        "config", "proxy", "preproxy", "resolve", "connect-to", "socks5", "socks5-hostname", "socks4",
-        "socks4a", "input-file", "base", "execute", "unix-socket", "doh-url",
-    ]
-
-    static func download(_ name: String, _ args: ArraySlice<PasteWord>) -> Download {
-        let isWget = name == "wget", valueFlags = isWget ? wgetValueFlags : curlValueFlags
-        var result = Download(), places: [String] = [], keepsName = false, toOutput = false, uncertain = false
-        func save(_ file: String) { if file == "-" { toOutput = true } else { result.files.append(file) } }
-        var rest = args
-        while let word = rest.popFirst() {
-            let text = word.text
-            if text.hasPrefix("--") {
-                let parts = text.dropFirst(2).split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
-                let option = parts.first.map(String.init) ?? ""
-                var value = parts.count > 1 ? String(parts[1]) : nil
-                if value == nil, option == "url" || longValueOptions.contains(option) || redirecting.contains(option) {
-                    value = rest.popFirst()?.text
-                }
-                if option == "url", let value { places.append(value) }
-                if redirecting.contains(option) { uncertain = true }
-                if option == "remote-name" || option == "remote-name-all" { keepsName = true }
-                if option == "output" || option == "output-document", let value { save(value) }
-            } else if text.hasPrefix("-"), text.count > 1 {
-                var flags = text.dropFirst()
-                while let flag = flags.popFirst() {
-                    if !isWget, flag == "O" { keepsName = true }
-                    guard valueFlags.contains(flag) else { continue }
-                    let value = flags.isEmpty ? rest.popFirst()?.text : String(flags)
-                    if flag == (isWget ? "O" : "o"), let value { save(value) }
-                    if (isWget ? "ieB" : "xK").contains(flag) { uncertain = true }
-                    break
-                }
-            } else {
-                places.append(text)
-            }
-        }
-        result.addresses = places.map { PasteAddress($0) }
-        if uncertain || places.isEmpty { result.addresses.append(nil) }
-        if keepsName || (isWget && !toOutput && result.files.isEmpty) {
-            for place in places {
-                let path = place.prefix { $0 != "?" && $0 != "#" }
-                if let last = path.split(separator: "/").last { result.files.append(String(last)) }
-            }
-        }
-        return result
     }
 }

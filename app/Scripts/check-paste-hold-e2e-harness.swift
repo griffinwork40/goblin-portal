@@ -94,7 +94,10 @@ func pump(_ seconds: Double, until done: () -> Bool = { false }) -> Bool {
     got = block.paste(risky + end + " ; id\u{3}\u{7}\n")
     check("E5-end-marker", got == start + risky + "[201~ ; id" + end, got.debugDescription)
     got = block.paste(risky + end + "\nid\n")
-    check("E6-inner-line-refused", got.isEmpty && notices.last?.insertTitle == nil, got.debugDescription)
+    check("E6-lines-with-marker", got == start + risky + "[201~\nid\n" + end
+          && notices.last?.returnInserts == false, got.debugDescription)
+    got = plain.paste("echo `id`/\t")
+    check("E12-tab-is-a-space", got == "echo `id`/ ", got.debugDescription)
     accept = false
     got = plain.paste(risky)
     check("E7-cancel", got.isEmpty, got.debugDescription)
@@ -109,14 +112,44 @@ func pump(_ seconds: Double, until done: () -> Bool = { false }) -> Bool {
     check("E10-other-program", got == start + risky + end && notices.isEmpty, got.debugDescription)
 
     // ── The world changes while the question is up ───────────────────────────────────
-    notices = []
-    PasteGuard.present = { notice, _, done in
-        notices.append(notice)
-        PasteGuard.target = { _ in .shellPrompt }
-        done(notices.count == 1)
+    PasteGuard.target = { _ in .shellPrompt }
+    var reply: (@MainActor (Bool) -> Void)?
+    PasteGuard.present = { notice, _, done in notices.append(notice); reply = done }
+    /// Paste, change something, accept (twice), and return what the program received.
+    func afterChange(_ r: Recorder, _ text: String, _ change: () -> Void) -> String {
+        notices = []; reply = nil
+        put(text)
+        let before = r.bytes().count
+        r.view.paste(nil)
+        let done = reply
+        change()
+        done?(true); done?(true)
+        pump(0.6)
+        return String(r.bytes().dropFirst(before))
     }
-    got = plain.paste("curl https://example.com/x |\nsh\n")
-    check("E11-asks-again", got.isEmpty && notices.count == 2, "\(notices.count) \(got.debugDescription)")
+    let hidden = "ls \u{200B}\u{7} ; " + risky
+    got = afterChange(plain, hidden) { PasteGuard.target = { _ in .otherProgram } }
+    check("E11-program-changed", got.isEmpty && notices.count == 2 && notices.last == PastePolicy.changed, got.debugDescription)
+    PasteGuard.target = { _ in .shellPrompt }
+    got = afterChange(plain, hidden) {}
+    check("E13-exact-and-once", got == "ls  ; " + risky && notices.count == 1, got.debugDescription)
+    got = afterChange(plain, hidden) { put("something else") }
+    check("E14-clipboard-changed-after", got == "ls  ; " + risky, got.debugDescription)
+    let moved = Recorder(bracketed: false)
+    var other: NSWindow?
+    got = afterChange(moved, risky) { moved.view.removeFromSuperview(); other = makeWindow(moved.view) }
+    check("E15-moved-window", got.isEmpty && notices.count == 2 && other != nil, got.debugDescription)
+    let again = Recorder(bracketed: false), second = work.appendingPathComponent("second")
+    _ = afterChange(again, risky) {
+        again.view.process.terminate()
+        pump(5) { !again.view.process.running }
+        pump(0.5)
+        again.view.startProcess(executable: "/bin/sh", args: ["-c", "stty raw -echo; exec cat -u > '\(second.path)'"])
+        pump(5) { FileManager.default.fileExists(atPath: second.path) }
+        pump(0.3)
+    }
+    let late = (try? Data(contentsOf: second)) ?? Data([1])
+    check("E16-restarted-program", late.isEmpty && notices.count == 2, "\(late.count) bytes, \(notices.count)")
 
     // ── Portal's own copy ────────────────────────────────────────────────────────────
     PasteGuard.present = { notice, _, done in notices.append(notice); done(true) }
@@ -127,12 +160,23 @@ func pump(_ seconds: Double, until done: () -> Bool = { false }) -> Bool {
     check("C1-copy-recorded", PasteGuard.isOwnCopy(board) && (board.string(forType: .string) ?? "").contains(risky))
     put(risky)
     check("C2-outside-write-resets", !PasteGuard.isOwnCopy(board))
+    // Another app writes between the check and the read: the text may be theirs.
+    PasteGuard.present = { notice, _, done in notices.append(notice); done(false) }
+    plain.view.copy(plain.view)
+    PasteGuard.readText = { _ in put(risky); return risky }
+    notices = []
+    plain.view.paste(nil)
+    check("C3-write-during-read-is-outside", notices.first?.facts.isEmpty == false)
+    PasteGuard.readText = { $0.string(forType: .string) }
 
     // ── Real shell, real foreground ──────────────────────────────────────────────────
     PasteGuard.target = PasteGuard.liveTarget
+    accept = true
+    PasteGuard.present = { notice, _, done in notices.append(notice); done(accept) }
     let ran = work.appendingPathComponent("ran").path
     var config = AppConfig.defaults()
     config.shell = "/bin/zsh"
+    config.closeOnShellExit = .never
     let pane = TerminalPane(config: config, frame: NSRect(x: 0, y: 0, width: 600, height: 400), workingDirectory: work)
     let window = makeWindow(pane.view)
     pane.start()
@@ -153,6 +197,25 @@ func pump(_ seconds: Double, until done: () -> Bool = { false }) -> Bool {
     pane.view.paste(nil)
     check("S5-no-notice-in-program", notices.isEmpty)
     pane.view.send(txt: "\u{3}")
+    pump(8) { PasteGuard.liveTarget(pane.view) == .shellPrompt }
+    // zsh completes on a typed tab, and runs `$( )` while it does.
+    let completed = work.appendingPathComponent("completed").path
+    pump(1)
+    pane.view.send(txt: "\u{15}unset zle_bracketed_paste\r")
+    pump(8) { !pane.view.getTerminal().bracketedPasteMode }
+    pump(0.5)
+    let unbracketed = !pane.view.getTerminal().bracketedPasteMode
+    put("echo $(touch '\(completed)')/\t")
+    pane.view.paste(nil)
+    pump(2)
+    check("S6-tab-does-not-complete", unbracketed && notices.isEmpty && !FileManager.default.fileExists(atPath: completed),
+          "unbracketed \(unbracketed), notices \(notices.map(\.facts)) "
+          + (0..<12).compactMap { pane.view.getTerminal().getLine(row: $0)?.translateToString(trimRight: true) }.joined(separator: "|"))
+    pane.view.send(txt: "\u{15}exit\r")
+    pump(8) { pane.isShellExited }
+    put(risky)
+    pane.view.paste(nil)
+    check("S7-exited-shell-is-not-asked", pane.isShellExited && notices.isEmpty)
 
     // ── The real dialog ──────────────────────────────────────────────────────────────
     func notice(_ text: String, _ bracketed: Bool) -> PasteNotice {
@@ -188,9 +251,22 @@ func pump(_ seconds: Double, until done: () -> Bool = { false }) -> Bool {
         check("K4-block-return-pastes-\(place)", pasted == true, "\(String(describing: pasted))")
         check("K5-block-escape-cancels-\(place)", answer(notice("a\nb", true), "\u{1B}", 53, inText: inText) == false)
     }
-    let refused = notice(risky + "\nid", true)
+    let refused = notice("\u{200B}\u{200B}", true)
     check("K6-refusal-only-cancels", answer(refused, "\r", 36, .command, inText: false) != true
           && PasteDialog.make(refused).0.buttons.map(\.title) == ["Cancel"])
+    let lines = notice(risky + "\nid", true)
+    let k11 = [answer(lines, "\r", 36, inText: false), answer(lines, "\r", 36, .command, inText: false)]
+    var defaults: [String?] = []
+    for n in [held, lines] {
+        PasteDialog.show(n, in: window) { _ in }
+        pump(3) { window.attachedSheet != nil }
+        pump(0.3)
+        defaults.append((window.attachedSheet?.defaultButtonCell?.controlView as? NSButton)?.title)
+        if let sheet = window.attachedSheet { window.endSheet(sheet) }
+        pump(0.5)
+    }
+    check("K14-cancel-is-the-default-button", defaults == ["Cancel", "Cancel"], "\(defaults)")
+    check("K11-risky-lines-need-command-return", k11 == [false, true], "\(k11) \(lines)")
 
     let tail = String(repeating: "x ", count: 2000) + "; " + risky
     let (alert, _) = PasteDialog.make(notice(tail, true))
@@ -202,19 +278,34 @@ func pump(_ seconds: Double, until done: () -> Bool = { false }) -> Bool {
     func fits(_ v: NSView) -> Bool { bounds.contains(v.convert(v.bounds, to: nil)) && !v.isHidden }
     check("K8-nothing-cut-off", (alert.buttons as [NSView] + [review].compactMap { $0 }).allSatisfy(fits)
           && alert.window.frame.width < 600, "\(bounds)")
+    check("K13-opens-at-the-start", review?.textView.visibleRect.minY == 0, "\(review?.textView.visibleRect ?? .zero)")
     check("K9-label", review?.textView.accessibilityLabel() == "Text you are about to paste")
 
-    // ── A second paste while the sheet is up ─────────────────────────────────────────
-    notices = []
-    PasteDialog.show(held, in: window) { _ in }
-    pump(3) { window.attachedSheet != nil }
-    put("git status")
-    let hadSheet = window.attachedSheet != nil
-    pane.view.paste(nil)
-    check("K10-no-paste-behind-sheet", hadSheet && notices.isEmpty)
-    if let sheet = window.attachedSheet { window.endSheet(sheet) }
+    // ── The whole path with the real sheet, and a second paste behind it ─────────────
+    PasteGuard.target = { _ in .shellPrompt }
+    PasteGuard.present = PasteDialog.show
+    func throughSheet(_ change: () -> Void) -> String {
+        let before = plain.bytes().count
+        put(risky + "\n")
+        plain.view.paste(nil)
+        pump(3) { plain.window.attachedSheet != nil }
+        put("git status")
+        plain.view.paste(nil)
+        pump(0.5)
+        guard let sheet = plain.window.attachedSheet, plain.bytes().count == before else { return "pasted behind the sheet" }
+        change()
+        key("\r", 36, .command, sheet)
+        pump(1.5)
+        return String(plain.bytes().dropFirst(before))
+    }
+    got = throughSheet {}
+    check("K10-only-the-approved-bytes", got == risky && plain.window.attachedSheet == nil, got.debugDescription)
+    got = throughSheet { PasteGuard.target = { _ in .otherProgram } }
+    let note = plain.window.attachedSheet
+    check("K12-change-is-explained", got.isEmpty && note != nil, got.debugDescription)
+    if let note { plain.window.endSheet(note) }
     board.releaseGlobally()
-    for v in [plain.view, block.view, pane.view] { v.process?.terminate() }
+    for v in [plain.view, block.view, pane.view, moved.view, again.view] { v.process?.terminate() }
 }
 
 let app = NSApplication.shared

@@ -21,6 +21,7 @@ import Foundation
 enum PasteFact: Hashable {
     case downloads(from: PasteAddress)
     case downloadsFromUnknown
+    case downloadsFromMore
     case nameBeforeAt(realHost: String)
     case runsDownload
     case runsDecoded
@@ -30,11 +31,20 @@ enum PasteFact: Hashable {
     case farRight(Int)
     case tooNested
 
+    /// About the characters in the text, not about what a command does.
+    var isAboutCharacters: Bool {
+        switch self {
+        case .hidden, .reordering, .escapes, .controls, .returns, .farRight: return true
+        default: return false
+        }
+    }
+
     var sentence: String {
         func count(_ n: Int, _ one: String, _ many: String) -> String { n == 1 ? "1 \(one)" : "\(n) \(many)" }
         switch self {
         case .downloads(let address): return "Downloads a file from \(address.description)"
         case .downloadsFromUnknown: return "Downloads a file, but Portal can't tell where from"
+        case .downloadsFromMore: return "Downloads from more sites that are not listed here"
         case .nameBeforeAt(let host): return "The name before the @ is not the site. The site is \(host)"
         case .runsDownload: return "Runs what it downloads straight away, before you can read it"
         case .runsDecoded: return "Unscrambles hidden text and runs it, so you can't read what it does"
@@ -48,7 +58,7 @@ enum PasteFact: Hashable {
         case .returns(let n):
             return "Contains \(count(n, "hidden Return", "hidden Returns")), which can run a command or cover up text"
         case .farRight(let n): return "Has \(n) spaces in a row, which can push the rest out of view"
-        case .tooNested: return "Has too many layers for Portal to read"
+        case .tooNested: return "Is too complicated for Portal to read in full"
         }
     }
 }
@@ -56,7 +66,6 @@ enum PasteFact: Hashable {
 enum PasteRiskPolicy {
     /// Commands past this many characters are not read. The dialog says so.
     static let commandLimit = 65_536
-    static let characterLimit = 1_000_000
     private static let maximumSites = 3
 
     static func facts(_ text: String) -> [PasteFact] {
@@ -71,7 +80,8 @@ enum PasteRiskPolicy {
             facts.append(.downloads(from: address))
             if address.hasNameBeforeAt { facts.append(.nameBeforeAt(realHost: address.host)) }
         }
-        if reader.ran.unknownAddress || sites.count > maximumSites { facts.append(.downloadsFromUnknown) }
+        if sites.count > maximumSites { facts.append(.downloadsFromMore) }
+        if reader.ran.unknownAddress { facts.append(.downloadsFromUnknown) }
         if reader.ran.isDownload { facts.append(.runsDownload) }
         if reader.ran.decoded { facts.append(.runsDecoded) }
         if reader.usesAppleScript {
@@ -86,7 +96,7 @@ enum PasteRiskPolicy {
         }
         if reader.gaveUp { facts.append(.tooNested) }
 
-        let seen = PasteText.inspect(String(text.unicodeScalars.prefix(characterLimit)))
+        let seen = PasteText.inspect(text)
         if seen.hidden > 0 { facts.append(.hidden(seen.hidden)) }
         if seen.reordering > 0 { facts.append(.reordering(seen.reordering)) }
         if seen.escapes > 0 { facts.append(.escapes(seen.escapes)) }
@@ -125,13 +135,18 @@ struct PasteFlowReader {
     private var files: [String: PasteFlow] = [:]
     private var variables: [String: PasteFlow] = [:]
     private var level = 0
+    /// A download command may be sent through another computer, so its address proves nothing.
+    private var rerouted = false
+    /// Nested code is read again at each level. This bounds the total, whatever the nesting.
+    private var budget = 8 * PasteRiskPolicy.commandLimit
 
     @discardableResult
-    mutating func read(_ text: String, input: PasteFlow = PasteFlow()) -> PasteFlow {
-        guard level < 5 else { gaveUp = true; return PasteFlow() }
+    mutating func read(_ text: String, input: PasteFlow = PasteFlow(), ignoringQuotes: Bool = false) -> PasteFlow {
+        budget -= text.unicodeScalars.count
+        guard level < 5, budget >= 0 else { gaveUp = true; return PasteFlow() }
         level += 1
         defer { level -= 1 }
-        var parser = PasteCommandParser(text)
+        var parser = PasteCommandParser(text, ignoringQuotes: ignoringQuotes)
         let pipelines = parser.parse()
         if parser.gaveUp { gaveUp = true }
         return follow(pipelines, input)
@@ -181,10 +196,21 @@ struct PasteFlowReader {
         for word in command.hereText { input.add(contents(word)) }
 
         let (words, usesXargs) = PasteCommandShapes.unwrap(command.words)
-        for word in command.words where PasteCommandShapes.isAssignment(word.text) {
-            let value = contents(word)
-            if !value.isEmpty, variables.count < 16 {
-                variables[String(word.text.prefix { $0 != "=" })] = value
+        // Each word is followed exactly once. Twice per level would double with every level.
+        var texts: [PasteFlow] = []
+        for word in command.words {
+            let value = contents(word), name = String(word.text.prefix { $0 != "=" })
+            texts.append(value)
+            if PasteCommandShapes.reroutes(name, set: name != word.text) { rerouted = true }
+            if !value.isEmpty, variables.count < 16, PasteCommandShapes.isAssignment(word.text) {
+                variables[name] = value
+            }
+        }
+        for body in command.hereBodies {
+            // Read as commands whatever receives it, which can over-report.
+            read(body.text)
+            if body.expands, body.text.contains("$(") || body.text.contains("`") {
+                read(body.text, ignoringQuotes: true)
             }
         }
         var output = PasteFlow()
@@ -193,11 +219,11 @@ struct PasteFlowReader {
         if let first = words.first {
             let args = words.dropFirst(), name = PasteCommandShapes.name(first.text)
             // `$(curl …)` alone runs what comes back; `./file` runs the file.
-            ran.add(contents(first))
+            ran.add(texts[words.startIndex])
             ran.add(fileContents(first))
             // Everything inside the arguments is visited once here, which also finds a
             // download that is run inside a substitution.
-            let held = args.map { (word: $0, text: contents($0), file: fileContents($0)) }
+            let held = args.indices.map { (word: args[$0], text: texts[$0], file: fileContents(args[$0])) }
             func sum(_ pick: (PasteWord) -> Bool, _ part: (PasteFlow, PasteFlow) -> PasteFlow) -> PasteFlow {
                 held.reduce(into: PasteFlow()) { if pick($1.word) { $0.add(part($1.text, $1.file)) } }
             }
@@ -222,7 +248,7 @@ struct PasteFlowReader {
                     for word in call.code { output.add(read(word.text, input: input)) }
                 }
             } else if PasteCommandShapes.downloaders.contains(name) {
-                let download = PasteCommandShapes.download(name, args)
+                let download = PasteCommandShapes.download(name, args, rerouted: rerouted || usesXargs)
                 var flow = PasteFlow()
                 for address in download.addresses {
                     if let address { flow.add(PasteFlow(addresses: [address])) } else { flow.unknownAddress = true }

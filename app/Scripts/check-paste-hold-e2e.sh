@@ -11,6 +11,7 @@
 # Portal's handling of Return and Escape is. NOT COVERED: how the sheet looks, VoiceOver, tmux, and Full Keyboard Access.
 #
 # --falsify edits APFS clones of app/. A mutant counts only if its declared case fails.
+# FALSIFY_ONLY="label …" runs only those.
 # EXIT: 0 pass · 1 a case failed or a mutant survived · 2 environment.
 
 set -uo pipefail
@@ -46,8 +47,10 @@ grep -q 'e2e case' <<<"$out" || { echo "error: harness did not finish ($status)"
 [[ $status -eq 0 ]] || exit 1
 [[ "${1:-}" == "--falsify" ]] || exit 0
 
-survived=0
+survived=0 ran=0
 mutant() { # label file case old new
+  [[ -z "${FALSIFY_ONLY:-}" || " $FALSIFY_ONLY " == *" $1 "* ]] || return 0
+  ran=1
   local dir="$TMP/$1" status=0 out
   mkdir -p "$dir"
   cp -cR "$ROOT" "$dir/app" && ln -s "$VENDOR" "$dir/vendor" || exit 2
@@ -66,7 +69,17 @@ PY
 echo "==> falsification"
 mutant paste-unguarded GoblinPortalTerminalView E3 'PasteGuard.paste(into: self)' 'super.paste(sender as Any)'
 mutant newline-strip-removed PasteText E3 'while let last = s.last, last == "\n"' 'while false, let last = s.last, last == "\n"'
-mutant no-second-look PasteGuard E11 'consider(text, from: source, in: view, approved: decision)' 'if let insert = decision.insert { send(insert, to: view) }'
+mutant no-second-look PasteGuard E11 'guard let view, Session(view) == session, Front(view) == front else {' 'guard let view else {'
+mutant window-not-checked PasteGuard E15 'a.shell == b.shell && a.window === b.window' 'a.shell == b.shell'
+mutant answer-reused PasteGuard E13 'pending = nil' ''
+mutant tab-sent PasteText S6 '} else if v == 0x09, !keepingTabs {' '} else if false {'
+mutant late-write-trusted PasteGuard C3 'wasOwn && isOwnCopy(board) ?' 'wasOwn ?'
+mutant exited-shell-asked PasteGuard S7 'guard let process = view.process, process.running, process.shellPid > 0,' 'guard let process = view.process, true ||'
+mutant paste-behind-sheet PasteGuard K10 'guard view.window?.attachedSheet == nil, let session' 'guard let session'
 mutant return-pastes PasteDialog K2 'notice.returnInserts ? alert.buttons.first : cancel' 'alert.buttons.last'
+mutant command-return-unhandled PasteDialog K11 'if flags == .command, isReturn, let insertButton {' 'if false, isReturn, let insertButton {'
+mutant default-button-left-to-appkit PasteDialog K14 'window?.defaultButtonCell = cell' '_ = cell'
+mutant text-not-at-start PasteDialog K13 'textView.scroll(.zero)' ''
 mutant copy-not-recorded PasteGuard C1 '(board.name, count) : nil' 'nil : nil'
+[[ $ran -eq 1 ]] || { echo "error: no mutant ran" >&2; exit 2; }
 exit $survived

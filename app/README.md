@@ -372,7 +372,8 @@ not already have in mind; the one they pick tends to exercise the assertion they
   all bind to those operations
 - Copy/paste/select-all, window position restored across launches
 - A notice before some pasted commands. If text copied from outside Portal would download something and run it, run
-  scrambled text, or contains hidden characters, Portal shows it first and can put it at the prompt without running it.
+  scrambled text, or contains hidden characters, Portal shows it first. One line can go to the prompt without Return being pressed; several lines are
+  pasted only if you choose to.
   **No notice does not mean a command is fine.** Portal knows only a few patterns, and it doesn't check one-line pastes
   into ssh
 - **`classic-repaired` palette by default** (was `umber` until 2026-08-20, `Config.swift:265`).

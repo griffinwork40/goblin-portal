@@ -27,6 +27,7 @@ enum PasteGuard {
     // MARK: - Replaceable parts
 
     static var pasteboard: () -> NSPasteboard = { .general }
+    static var readText: @MainActor (NSPasteboard) -> String? = { $0.string(forType: .string) }
     static var target: @MainActor (GoblinPortalTerminalView) -> PasteTarget = liveTarget
     /// Show the notice, then report whether the person chose to paste.
     static var present: @MainActor (PasteNotice, NSWindow?, @escaping @MainActor (Bool) -> Void) -> Void = PasteDialog.show
@@ -34,28 +35,87 @@ enum PasteGuard {
     // MARK: - Paste
 
     static func paste(into view: GoblinPortalTerminalView) {
-        // With a sheet up, the Paste menu item can still reach the terminal behind it.
-        guard view.window?.attachedSheet == nil else { NSSound.beep(); return }
-        let board = pasteboard()
-        let source: PasteSource = isOwnCopy(board) ? .portal : .outside
-        guard let text = board.string(forType: .string), !text.isEmpty else { return }
-        consider(text, from: source, in: view, approved: nil)
-    }
-
-    private static func consider(
-        _ text: String, from source: PasteSource, in view: GoblinPortalTerminalView, approved: PasteDecision?
-    ) {
-        let decision = PastePolicy.decide(
-            text, from: source, to: target(view), bracketed: view.getTerminal().bracketedPasteMode)
-        guard let notice = decision.notice, decision != approved else {
+        // With a sheet up, the Paste menu item can still reach the terminal behind it. An
+        // exited shell takes no text, so asking about it would be a question with no answer.
+        guard view.window?.attachedSheet == nil, let session = Session(view) else { NSSound.beep(); return }
+        guard let (text, source) = clipboard(), !text.isEmpty else { return }
+        let front = Front(view)
+        let decision = PastePolicy.decide(text, from: source, to: front.target, bracketed: front.bracketed)
+        guard let notice = decision.notice else {
             if let insert = decision.insert { send(insert, to: view) }
             return
         }
+        // Consumed by the first answer, and good only for this view, window and shell.
+        var pending = decision.insert
         present(notice, view.window) { [weak view] accepted in
-            guard accepted, decision.insert != nil, let view else { return }
-            // Look again: a program may have started or ended while the question was on
-            // screen, and lines that would have waited for Return might now run.
-            consider(text, from: source, in: view, approved: decision)
+            guard let insert = pending else { return }
+            pending = nil
+            guard accepted else { return }
+            settle(view) {
+                // Only the approved text is ever sent. If a program started or ended, or the
+                // shell is not the same one, what the notice said may be untrue: send nothing.
+                guard let view, Session(view) == session, Front(view) == front else {
+                    return explainChange(in: session.window)
+                }
+                send(insert, to: view)
+            }
+        }
+    }
+
+    /// The clipboard's text, and whether Portal wrote it. Another app can write between the two
+    /// reads, so the text counts as Portal's only if nothing changed on either side of it.
+    private static func clipboard() -> (String, PasteSource)? {
+        let board = pasteboard()
+        let wasOwn = isOwnCopy(board)
+        guard let text = readText(board) else { return nil }
+        return (text, wasOwn && isOwnCopy(board) ? .portal : .outside)
+    }
+
+    /// The live terminal a question is about.
+    private struct Session: Equatable {
+        weak var window: NSWindow?
+        let shell: pid_t
+
+        /// nil when there is no running program to paste into.
+        @MainActor init?(_ view: GoblinPortalTerminalView) {
+            guard let process = view.process, process.running, process.shellPid > 0,
+                  (view.processDelegate as? TerminalPane)?.isShellExited != true else { return nil }
+            window = view.window
+            shell = process.shellPid
+        }
+        static func == (a: Session, b: Session) -> Bool { a.shell == b.shell && a.window === b.window }
+    }
+
+    /// Everything about the program in front that the words in the notice depend on.
+    private struct Front: Equatable {
+        let target: PasteTarget, bracketed: Bool
+        /// The process group in front, so one program replacing another counts as a change.
+        let group: pid_t
+        @MainActor init(_ view: GoblinPortalTerminalView) {
+            target = PasteGuard.target(view)
+            bracketed = view.getTerminal().bracketedPasteMode
+            group = view.process.map { tcgetpgrp($0.childfd) } ?? -1
+        }
+    }
+
+    /// tmux's answer goes stale while a question is open. Get a new one first, or a slow reader
+    /// would be told the terminal changed when it had not.
+    private static func settle(_ view: GoblinPortalTerminalView?, then done: @escaping @MainActor () -> Void) {
+        guard let pane = view?.processDelegate as? TerminalPane,
+              case .tmuxClient? = pane.shellContext.foreground else { return done() }
+        pane.refreshDirectoryState()
+        // The query has a 250 ms deadline (`TmuxDirectory.swift`).
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { MainActor.assumeIsolated { done() } }
+    }
+
+    private static func explainChange(in window: NSWindow?) {
+        // One turn later, so the sheet that asked can finish its own callback.
+        DispatchQueue.main.async { [weak window] in
+            MainActor.assumeIsolated {
+                // If the old sheet is still leaving, AppKit queues this one behind it.
+                guard let window, window.isVisible else { NSSound.beep(); return }
+                present(PastePolicy.changed, window) { _ in }
+            }
         }
     }
 
