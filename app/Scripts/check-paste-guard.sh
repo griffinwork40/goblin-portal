@@ -20,12 +20,8 @@
 # wrongly-high one silently pastes a script. Neither failure is loud. This gate is the
 # only thing that would catch a constant change or a logic inversion before daily use.
 #
-# WHAT IT CANNOT REACH, stated rather than implied. Whether the NSAlert dialog renders
-# correctly, whether the Paste / Cancel button wires to the right return value, whether
-# `confirmIfNeeded` is called at the right point in the paste path, and whether the
-# informative-text preview truncates at 200 characters as written. Those require AppKit,
-# an NSView, and a window server — they are daily-drive and live-app territory. This owns
-# the threshold mapping only.
+# WHAT IT CANNOT REACH. The dialog, its keys and the bytes that are sent: those are
+# check-paste-hold.sh and check-paste-hold-e2e.sh. This owns the threshold mapping only.
 #
 # EXIT CODES: 0 = all cases passed. 1 = a REAL failure (a threshold mapped wrongly,
 # or the constant moved). 2 = environmental (no toolchain, source file missing, harness

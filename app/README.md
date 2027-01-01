@@ -371,6 +371,11 @@ not already have in mind; the one they pick tends to exercise the assertion they
   send the readline bytes (`^U ^K ^A ^E`) that bash, zsh, fish and afk's own REPL
   all bind to those operations
 - Copy/paste/select-all, window position restored across launches
+- A notice before some pasted commands. If text copied from outside Portal would download something and run it, run
+  scrambled text, or contains hidden characters, Portal shows it first. One line can go to the prompt without Return being pressed; several lines are
+  pasted only if you choose to.
+  **No notice does not mean a command is fine.** Portal knows only a few patterns, and it doesn't check one-line pastes
+  into ssh
 - **`classic-repaired` palette by default** (was `umber` until 2026-08-20, `Config.swift:265`).
   Installing a theme is safe for the 256-colour cube: `TerminalPane.apply(config:)` sets
   `ansi256PaletteStrategy = .xterm` first, so a theme moves 0–15 and the standard cube stays.

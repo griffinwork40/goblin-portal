@@ -114,6 +114,8 @@ jobs:
           # check-session-marker.sh (beside check-session-stage.sh below) is local-only: it needs a window server.
           for s in \
             check-file-size.sh \
+            check-paste-guard.sh \
+            check-paste-hold.sh \
             check-keybindings.sh \
             check-key-latency.sh \
             check-space-restore.sh \

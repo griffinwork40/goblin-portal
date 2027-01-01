@@ -322,22 +322,13 @@ final class GoblinPortalTerminalView: LocalProcessTerminalView {
     // NSView) overrides from an extension fine, which is why `+SearchOverlay.swift` can hold it.
     // The overlay utility methods that ARE moveable (our own non-override methods) live there too.
 
-    /// Intercept ⌘V to guard against accidental multi-line or large pastes.
-    ///
-    /// SwiftTerm inherits NSView's paste action through the responder chain. The
-    /// default path reads the pasteboard and writes every byte to the pty, executing
-    /// newline-terminated lines immediately when bracketed paste (DECSET 2004) is not
-    /// active. This override shows a confirmation dialog when the clipboard content
-    /// exceeds safety thresholds — the same guard iTerm2 and WezTerm ship.
-    ///
-    /// Bracketed paste is NOT checked here on purpose: even with it active, a
-    /// surprising large paste deserves a heads-up, and the dialog is cheap.
-    override func paste(_ sender: Any?) {
-        guard let text = NSPasteboard.general.string(forType: .string),
-              PasteGuard.confirmIfNeeded(text, in: self) else {
-            return  // User cancelled or nothing on clipboard
-        }
-        smoothScroll.snapToGrid(reason: "paste")
-        super.paste(sender as Any)
-    }
+    // `copy(_:)` is here for the same reason (MacTerminalView.swift:2772).
+
+    /// Every paste goes through `PasteGuard` (`PasteGuard.swift`), which may ask first. It is
+    /// not handed on to `super`, which would read the clipboard a second time: the text that
+    /// was checked has to be the text that is sent.
+    override func paste(_ sender: Any?) { PasteGuard.paste(into: self) }
+
+    /// Writes what SwiftTerm's `copy` writes, and remembers that Portal wrote it.
+    override func copy(_ sender: Any) { PasteGuard.copySelection(of: self) }
 }
