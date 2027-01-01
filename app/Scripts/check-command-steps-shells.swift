@@ -60,6 +60,8 @@ final class LiveShell {
             execve(cpath, argv, envp)
             _exit(127)
         }
+        // kill(-1, ...) in deinit would signal every process this user owns.
+        guard child > 0 else { print("error: forkpty failed: \(String(cString: strerror(errno)))"); _exit(2) }
         pid = child
         fd = primary
         log.beginShell(token: token)

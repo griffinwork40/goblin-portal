@@ -120,12 +120,15 @@ check("BOUNDS") {
 check("WORDING") {
     for (state, want) in [
         (.running, "Running"), (.ended(code: 0), "Finished"), (.ended(code: 1), "Ended with code 1"),
-        (.ended(code: 126), "Stopped with an error. Code 126: the command was found but couldn't be run."),
-        (.ended(code: 127), "Stopped with an error. Code 127: the command wasn't found."),
-        (.ended(code: 130), "Stopped with Control-C"),
-        (.ended(code: 129), "Ended by signal 1 (code 129)"), (.ended(code: 128), "Ended with code 128"),
-        (.ended(code: 139), "Ended unexpectedly. Code 139 usually means the program crashed."),
-        (.ended(code: 146), "Paused with Control-Z (code 146). It hasn't finished."),
+        (.ended(code: 126), "Ended with code 126. That usually means the command was found but couldn't be run."),
+        (.ended(code: 127), "Ended with code 127. That usually means the command wasn't found."),
+        (.ended(code: 130), "Ended with code 130. That usually means it was stopped with Control-C."),
+        (.ended(code: 129), "Ended with code 129. That usually means signal 1 ended it."),
+        (.ended(code: 128), "Ended with code 128"),
+        (.ended(code: 137), "Ended with code 137. That usually means the system or another program force-quit it."),
+        (.ended(code: 143), "Ended with code 143. That usually means the system or another program asked it to quit."),
+        (.ended(code: 139), "Ended with code 139. That usually means the program crashed."),
+        (.ended(code: 146), "Ended with code 146. That usually means it was paused with Control-Z and hasn't finished."),
         (.ended(code: 255), "Ended with code 255"), (.endedWithoutCode, "Ended. The shell didn't say how."),
         (.interrupted, "Interrupted. The shell closed while this was running."),
     ] as [(CommandStep.State, String)] { expectEqual(CommandStep.statusText(for: state), want) }
@@ -134,6 +137,7 @@ check("VISIBLE") {
     expectEqual(StepText.visible("a\nb\tc\u{1B}[0m\u{7F}"), "a⏎ b c␛[0m␡")
     expectEqual(StepText.visible("x\u{202E}y\u{2066}z\u{200B}"), "x⟨U+202E⟩y⟨U+2066⟩z⟨U+200B⟩")
     expectEqual(StepText.visible("r\u{200D}m\u{A0}\u{3164}\u{85}"), "r⟨U+200D⟩m⟨U+00A0⟩⟨U+3164⟩⟨U+0085⟩")
+    expectEqual(StepText.visible("r\u{200C}m é\u{200C}m"), "r⟨U+200C⟩m é\u{200C}m")
     expectEqual(StepText.visible("é 日本 👩\u{200D}💻 ❤\u{FE0F}"), "é 日本 👩\u{200D}💻 ❤\u{FE0F}")
 }
 check("NO-TEXT-IN-LOGS") {

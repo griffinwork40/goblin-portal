@@ -46,10 +46,12 @@ extension TerminalPane {
         appendShellIntegrationEnv(&env)  // GOBLIN_PORTAL_INTEGRATION — see TerminalPane+ShellIntegration
         let onStepMark = beginSteps(environment: &env)  // fresh token — see TerminalPane+Steps
         startedShellName = URL(fileURLWithPath: config.shell).resolvingSymlinksInPath().lastPathComponent
+        // OSC 133, see TerminalPane+ShellIntegration. Before the launch: once the process
+        // starts, SwiftTerm's io thread reads the handler table and the handler's state.
+        registerShellIntegration(onStepMark: onStepMark)
         view.startProcess(executable: config.shell, args: ["-l"],
             environment: env, currentDirectory: directory)
         applyCursorStyle(config.cursorStyle)
-        registerShellIntegration(onStepMark: onStepMark)  // OSC 133 — see TerminalPane+ShellIntegration
     }
 
     /// The cwd to hand the shell, or nil to let it inherit the app's.

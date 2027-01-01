@@ -114,8 +114,8 @@ extension TerminalPane {
 
     // MARK: OSC 133 setup
 
-    /// Register OSC 133 handlers on `terminal`. Called from `start()` after the process
-    /// has been kicked off — `getTerminal()` is valid at that point.
+    /// Register OSC 133 handlers on `terminal`. Called BEFORE the process
+    /// starts: everything set here is read on the io thread afterwards, without a lock.
     ///
     /// The callback routes through `CommandOutcome.of` — a pure-function policy layer
     /// shared across engine paths — so any engine produces identical status dots from
