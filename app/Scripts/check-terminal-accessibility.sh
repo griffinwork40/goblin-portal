@@ -56,6 +56,7 @@ mutant() { # <file> <sed expression> <case that must fail>
   cmp -s "$shipped" "$copy" && { echo "error: mutant for $3 no longer applies" >&2; exit 2; }
   build_and_link "$TMP/clone/app" "$TMP/mutant"
   run "$TMP/mutant"; cat "$shipped" >"$copy"; ran=$((ran + 1))
+  [[ $status -le 1 ]] || { echo "error: mutant for $3 ended with $status:" >&2; tail -3 <<<"$out" >&2; exit 2; }
   if [[ $status -eq 1 ]] && grep -q "FAIL $3 " <<<"$out"; then echo "  ok   mutant caught by $3"
   else echo "  MISS mutant for $3 (exit $status): $(grep FAIL <<<"$out" | head -3)"; missed=1; fi
 }
