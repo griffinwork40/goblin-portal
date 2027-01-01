@@ -137,7 +137,7 @@ extension LiveWorld {
         }
     }
 
-    /// The worst line (2 KB, every byte escaped). The limit is several times what it takes,
+    /// The worst line (2 KB, every byte escaped). The limit is over twice what it takes,
     /// so only a return of the byte-at-a-time walk, not a busy machine, can cross it.
     func cost(_ kind: ShellKind) {
         guard kind == .bash || kind == .zsh else { return }
@@ -156,7 +156,7 @@ extension LiveWorld {
             }
             let sent = sh.log.steps.last?.rawCommand ?? ""
             expect(sent.utf8.count > 1000 && line.hasPrefix(sent), "the text is wrong")
-            expect(times.min()! < 40, "Return took \(times.map { Int($0) }) ms")
+            expect(times.min()! < 22, "Return took \(times.map { Int($0) }) ms")
         }
     }
 }
