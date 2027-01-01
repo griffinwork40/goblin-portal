@@ -16,9 +16,9 @@
 //  WHAT THE GATE CAN AND CANNOT REACH. `check-paste-guard.sh` exercises every path through
 //  `shouldConfirm(_:)` and `evaluate(_:)`: empty strings, single-line pastes, newline counts
 //  at and above the threshold, character counts at and above the threshold, and the confirmed-
-//  below-threshold path that returns `false`. It cannot reach `PasteGuard.confirmIfNeeded(_:in:)`
-//  — that requires an `NSView`, a window server, and the AppKit run loop. Those paths live in
-//  daily use and the main app binary.
+//  below-threshold path that returns `false`. What is done with the answer is in
+//  `PasteDecision.swift` (gated by `check-paste-hold.sh`) and `PasteGuard.swift`
+//  (`check-paste-hold-e2e.sh`).
 //
 
 import Foundation
@@ -33,8 +33,7 @@ enum PasteGuardPolicy {
     /// 1 means "any multiline paste triggers a dialog". Deliberately low: the cost of one dialog
     /// click on a legitimate paste is trivial; the cost of executing an accidental `rm -rf` is
     /// unbounded. Without bracketed paste (DECSET 2004), every `\n` in the clipboard is a
-    /// submitted command — and most terminals, including Goblin Portal, do not synthesise bracketed-paste
-    /// mode unless the running program requests it.
+    /// submitted command. Most shells turn that mode on, but macOS's own bash 3.2 does not.
     static let newlineThreshold = 1
 
     /// Character count above which a confirmation is required, even for a single-line paste.
@@ -79,8 +78,8 @@ enum PasteGuardPolicy {
     /// the dialog message needs the newline or character count.
     ///
     /// - Parameter text: The string the user is about to paste.
-    /// - Returns: `true` if the text exceeds either threshold, `false` if it is safe to
-    ///   paste without asking.
+    /// - Returns: `true` if the text exceeds either threshold, `false` if neither
+    ///   applies, which says nothing about what the text does.
     static func shouldConfirm(_ text: String) -> Bool {
         evaluate(text).shouldConfirm
     }
