@@ -68,7 +68,7 @@ fi
 MUTANTS=(
   'no-prompt-command-guard@bash@B2@    [[ "${PROMPT_COMMAND[*]}" == *"$BASH_COMMAND"* ]] && return 0\n@'
   'no-byte-mask@bash@B5@$(( code & 255 ))@$code'
-  'no-c-locale@bash@B5@    local LC_ALL=C\n@'
+  'no-c-locale@bash@B5@    local LC_ALL=C\n    local rest=@    local rest='
   'trap-returns-nonzero@bash@B6@[[ -n "${_gp_at_prompt:-}" ]] || return 0@[[ -n "${_gp_at_prompt:-}" ]] || return 1'
   'precmd-drops-status@bash@B4@    return "$exit_status"\n@'
   'no-running-guard@bash@B1@    if [[ -n "${_gp_cmd_running:-}" ]]; then\n        _gp_osc@    if true; then\n        _gp_osc'
