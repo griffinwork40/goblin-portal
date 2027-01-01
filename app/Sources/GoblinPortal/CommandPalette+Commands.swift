@@ -54,6 +54,7 @@ extension CommandPalette {
         PaletteCommand("Choose Window…",              key: "⌘⇧A",    action: #selector(AppDelegate.showWindowChooser(_:))),
         PaletteCommand("Next Tab",                    key: "⌘⌥→",    action: #selector(AppDelegate.nextDocument(_:))),
         PaletteCommand("Previous Tab",                key: "⌘⌥←",    action: #selector(AppDelegate.previousDocument(_:))),
+        PaletteCommand("Switch Focus: Sidebar / Document", key: "⌥⌘B", action: #selector(SpaceViewController.switchFocusBetweenSidebarAndDocument(_:))),
         // Edit
         // undo:/redo: must stay as strings: `#selector(UndoManager.undo)` is the
         // zero-argument `undo`, a different selector that the responder chain never

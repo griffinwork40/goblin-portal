@@ -46,6 +46,14 @@ extension AppDelegate {
             action: #selector(showWindowChooser(_:)), keyEquivalent: "a")
         chooserItem.keyEquivalentModifierMask = [.command, .shift]
         navigateMenu.addItem(chooserItem)
+        // ⌥⌘B — the keyboard way out of the terminal (Tab belongs to the shell) and back.
+        // Beside ⌘B, which shows and hides the same sidebar.
+        let regionItem = NSMenuItem(
+            title: "Switch Focus: Sidebar / Document",
+            action: #selector(SpaceViewController.switchFocusBetweenSidebarAndDocument(_:)),
+            keyEquivalent: "b")
+        regionItem.keyEquivalentModifierMask = [.command, .option]
+        navigateMenu.addItem(regionItem)
         navigateMenu.addItem(.separator())
         let nextTabItem = NSMenuItem(
             title: "Next Tab", action: #selector(nextDocument(_:)),
