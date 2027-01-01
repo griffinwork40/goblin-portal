@@ -75,7 +75,9 @@ final class StepsTableView: NSTableView {
 
     // What assistive clients are given instead of the system's rows, cells and column:
     // StepsPanelAccessibility.swift.
-    var spokenSteps: (() -> [(id: Int, name: String)])?
+    var stepIDs: (() -> [Int])?
+    var rowOfStep: ((Int) -> Int?)?
+    var spokenName: ((Int) -> String?)?
     var elementsByStep: [Int: StepsRowElement] = [:]
     override func accessibilityChildren() -> [Any]? { rowElements() }
     override func accessibilityRows() -> [any NSAccessibilityRow]? { rowElements() }

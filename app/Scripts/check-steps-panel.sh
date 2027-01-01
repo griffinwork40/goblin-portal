@@ -45,6 +45,8 @@ build_and_run() {  # <app dir> <label>: output in $TMP/<label>.out; returns the 
 source "$app/Resources/shell-integration.zsh"
 run-program() { sleep 3 }
 zle -N run-program; bindkey '^X' run-program
+capture-program() { local x=\$(sleep 3) }
+zle -N capture-program; bindkey '^B' capture-program
 if [[ -e ~/ask ]]; then read -s -k 'x?Startup: '; print "startup=[\$x]"; fi
 RC
     printf '%s\n' "PS1='ready% '" "source \"$app/Resources/shell-integration.bash\"" \
@@ -73,6 +75,8 @@ MUTANTS=(
   'one-key-question@StepsPromptPolicy@STARTUP-FILE@return bracketedPaste || !["zsh", "fish"].contains(shell)@return true'
   'any-shell-in-front@StepsPromptPolicy@PASSWORD@guardAllows, shellInFront, shellIsAlone,\n              let mode, !mode.canonical, !mode.echo else@guardAllows, mode != nil else'
   'guard-not-asked@StepsPanelController+Actions@GUARD@TerminalActionGuard.production.validates(host: self)@true'
+  'key-binding-ignored@StepsPanelController+Actions@KEY-BINDING-CAPTURED@?.count == 1@ != nil'
+  'held-row-stale@StepsPanelAccessibility@ACCESSIBLE-HELD@var row: Int? { table?.rowOfStep?(step) }@lazy var row: Int? = table?.rowOfStep?(step)'
   'always-waiting@StepsPanelController@PASSWORD@waiting: evidence.isWaiting@waiting: !evidence.stepRunning'
   'exec-not-noticed@StepsPanelController@EXEC@{ evidence.stepRunning && evidence.lineEditorIsReading }@{ false }'
   'clock-never-stops@StepsPanelController@CLOCK-STOPS@            clock?.invalidate()\n@'

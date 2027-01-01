@@ -50,7 +50,8 @@ enum StepsPanelPolicy {
         var details: [String]
     }
 
-    /// "Last command:" because that is all an ended step proves about the terminal now.
+    /// "Last step:", not "Last command:": bash reports nothing for a line that is only a
+    /// subshell, so a newer command than the newest step may have run, or be running.
     /// `waiting` is `StepsPromptEvidence.isWaiting`; without it nothing is claimed.
     /// `shellClosed`: the pane is being kept after its shell exited.
     static func stateLine(last: CommandStep?, activity: StepActivity?, waiting: Bool, shellClosed: Bool,
@@ -61,7 +62,7 @@ enum StepsPanelPolicy {
         }
         guard last.isRunning else {
             return StateLine(shape: StepShape(last.state),
-                             headline: "Last command: " + lowercasingFirst(last.statusText),
+                             headline: "Last step: " + lowercasingFirst(last.statusText),
                              details: [next].compactMap { $0 })
         }
         if mayHaveEnded {

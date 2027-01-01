@@ -158,7 +158,7 @@ MainActor.assumeIsolated {
     check("ROWS", titles() == ["nosuchcommand", "false", "true"]
           && panel.rows.map(\.state) == [.ended(code: 127), .ended(code: 1), .ended(code: 0)]
           && panel.view.table.numberOfRows == 3, "\(titles()) \(panel.rows)")
-    check("STATE", panel.view.headline.stringValue == "Last command: ended with code 127. That usually means the command wasn't found.",
+    check("STATE", panel.view.headline.stringValue == "Last step: ended with code 127. That usually means the command wasn't found.",
           panel.view.headline.stringValue)
     let long = "true " + String(repeating: "x", count: 400)
     first.run(long)
@@ -175,7 +175,7 @@ MainActor.assumeIsolated {
     check("RUNNING", panel.view.headline.stringValue == "Running · 1 s" && panel.clock != nil,
           "\(panel.view.headline.stringValue), clock \(panel.clock != nil)")
     pump(8) { first.steps.log.runningStep == nil }
-    check("FINISHED", panel.view.headline.stringValue == "Last command: finished", panel.view.headline.stringValue)
+    check("FINISHED", panel.view.headline.stringValue == "Last step: finished", panel.view.headline.stringValue)
 
     // zsh's own `read -s` is "the shell" to the typing guard, so the panel must refuse.
     first.send(text: "read -s answer\r")
@@ -272,6 +272,7 @@ MainActor.assumeIsolated {
     win.setContentSize(NSSize(width: 1100, height: 640))
     pump(0.3)
 
+    heldRowCase(first, panel)
     layoutCases(window, first)
 
     // --- panes ----------------------------------------------------------------------

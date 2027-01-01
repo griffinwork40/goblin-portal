@@ -55,10 +55,14 @@ final class StepsPanelController: NSObject {
         for button in view.buttons {
             button.onKey = { [weak self, weak button] key in self?.handle(key, from: button) ?? false }
         }
-        view.table.spokenSteps = { [weak self] in
-            guard let self, self.showsList else { return [] }
-            return self.rows.map { ($0.id, StepsPanelPolicy.spokenName(
-                $0, mayHaveEnded: self.mayHaveEnded && $0.isRunning, home: self.home)) }
+        view.table.stepIDs = { [weak self] in self?.showsList == true ? self?.rows.map(\.id) ?? [] : [] }
+        view.table.rowOfStep = { [weak self] id in
+            self?.showsList == true ? self?.rows.firstIndex { $0.id == id } : nil
+        }
+        view.table.spokenName = { [weak self] row in
+            guard let self, self.rows.indices.contains(row) else { return nil }
+            let step = self.rows[row]
+            return StepsPanelPolicy.spokenName(step, mayHaveEnded: self.mayHaveEnded && step.isRunning, home: self.home)
         }
         view.table.target = self
         view.table.action = #selector(keepSelection(_:))

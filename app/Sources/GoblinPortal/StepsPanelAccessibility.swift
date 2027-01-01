@@ -7,14 +7,17 @@
 //  row view says about itself and always hold a cell, an image and both texts, plus a
 //  column repeating every cell (seen with AXUIElement, 2027-01-01). So the list answers
 //  with its own elements, one per step and kept while the step is listed, so a client's
-//  place survives new steps arriving.
+//  place survives new steps arriving. A client may keep an element without asking the
+//  list again, so an element looks up its row and name each time it is asked.
 //
 
 import AppKit
 
 final class StepsRowElement: NSAccessibilityElement, NSAccessibilityRow {
     weak var table: StepsTableView?
-    var row = 0
+    var step = 0
+    /// nil once the step has been trimmed.
+    @MainActor var row: Int? { table?.rowOfStep?(step) }
 
     /// AppKit declares these methods nonisolated and calls them on main.
     private func onMain<T: Sendable>(_ body: @MainActor @Sendable (StepsRowElement) -> T) -> T {
@@ -23,20 +26,23 @@ final class StepsRowElement: NSAccessibilityElement, NSAccessibilityRow {
     }
 
     override func accessibilityIdentifier() -> String { "" }  // the row protocol wants one
-    override func accessibilityIndex() -> Int { row }
+    override func accessibilityLabel() -> String? {
+        onMain { me in me.row.flatMap { me.table?.spokenName?($0) } }
+    }
+    override func accessibilityIndex() -> Int { onMain { $0.row ?? NSNotFound } }
     override func accessibilityFrame() -> NSRect {
         onMain { me in
-            guard let table = me.table, let window = table.window, me.row < table.numberOfRows else { return .zero }
-            return window.convertToScreen(table.convert(table.rect(ofRow: me.row), to: nil))
+            guard let table = me.table, let window = table.window, let row = me.row else { return .zero }
+            return window.convertToScreen(table.convert(table.rect(ofRow: row), to: nil))
         }
     }
-    override func isAccessibilitySelected() -> Bool { onMain { $0.table?.selectedRow == $0.row } }
+    override func isAccessibilitySelected() -> Bool { onMain { $0.row != nil && $0.table?.selectedRow == $0.row } }
     override func setAccessibilitySelected(_ selected: Bool) {
         guard selected else { return }
         onMain { me in
-            guard let table = me.table, me.row < table.numberOfRows else { return }
-            table.selectRowIndexes([me.row], byExtendingSelection: false)
-            table.scrollRowToVisible(me.row)
+            guard let table = me.table, let row = me.row else { return }
+            table.selectRowIndexes([row], byExtendingSelection: false)
+            table.scrollRowToVisible(row)
         }
     }
 }
@@ -44,16 +50,14 @@ final class StepsRowElement: NSAccessibilityElement, NSAccessibilityRow {
 extension StepsTableView {
     /// One element per step, newest first, reusing those already handed out.
     func rowElements() -> [StepsRowElement] {
-        let steps = spokenSteps?() ?? []
         var kept: [Int: StepsRowElement] = [:]
-        let elements = steps.enumerated().map { row, step in
-            let element = elementsByStep[step.id] ?? StepsRowElement()
+        let elements = (stepIDs?() ?? []).map { step in
+            let element = elementsByStep[step] ?? StepsRowElement()
             element.table = self
-            element.row = row
+            element.step = step
             element.setAccessibilityRole(.row)
             element.setAccessibilityParent(self)
-            element.setAccessibilityLabel(step.name)
-            kept[step.id] = element
+            kept[step] = element
             return element
         }
         elementsByStep = kept
@@ -62,6 +66,6 @@ extension StepsTableView {
 
     func visibleRowElements() -> [StepsRowElement] {
         let shown = rows(in: visibleRect)
-        return rowElements().filter { shown.contains($0.row) }
+        return rowElements().filter { $0.row.map(shown.contains) == true }
     }
 }

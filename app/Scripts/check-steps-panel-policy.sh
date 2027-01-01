@@ -80,6 +80,7 @@ MUTANTS=(
   'password-question-accepted@StepsPromptPolicy@EVIDENCE@!mode.canonical, @'
   'guard-dropped@StepsPromptPolicy@EVIDENCE@!shellClosed, guardAllows,@!shellClosed,'
   'running-step-dropped@StepsPromptPolicy@EVIDENCE@lineEditorIsReading && !stepRunning@lineEditorIsReading'
+  'helper-not-named@StepsPromptPolicy@EVIDENCE@shellIsAlone ? Self.unsure : Self.alongside@Self.unsure'
   'code-127-has-a-verdict@StepsPanelPolicy@SHAPE@        case .ended: self = .ended@        case .ended(127): self = .interrupted\n        case .ended: self = .ended'
   'shared-shape@StepsPanelPolicy@SHAPE@case .ended: self = .ended@case .ended: self = .finished'
   'terminal-crushed@StepsPanelLayout@PLACEMENT@width - side >= minimumTerminalWidth@width >= minimumTerminalWidth'

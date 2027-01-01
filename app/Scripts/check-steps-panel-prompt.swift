@@ -80,6 +80,11 @@ import SwiftTerm
     refuses("KEY-BINDING", steps)
     pump(3)
     waits("ZSH-WAITING-AGAIN", steps)
+    zsh.send(text: "\u{2}")  // ^B: a widget that captures a program's output, so zsh stays in front
+    refuses("KEY-BINDING-CAPTURED", steps)
+    check("CAPTURED-IN-FRONT", steps.evidence.shellInFront && !steps.evidence.shellIsAlone, "\(steps.evidence)")
+    pump(3)
+    waits("ZSH-WAITING-LATER", steps)
 
     zsh.send(text: "echo half-")
     pump(0.3)
@@ -93,7 +98,7 @@ import SwiftTerm
     zsh.send(text: "echo 'open\r")
     zsh.wait(for: "quote>")
     pump(1.2)
-    check("CONTINUATION", steps.view.headline.stringValue == "Last command: finished"
+    check("CONTINUATION", steps.view.headline.stringValue == "Last step: finished"
           && steps.view.detail.stringValue == P.waiting, steps.view.detail.stringValue)
     zsh.send(text: "\u{3}")
     pump(0.5)
@@ -126,6 +131,29 @@ import SwiftTerm
     check("EXEC", steps.view.headline.stringValue == P.doubtful && !steps.view.promptButton.isEnabled,
           "\(steps.view.headline.stringValue) \(steps.evidence)")
     window.close()
+}
+
+/// A client may hold on to a row: it must keep meaning the same step as others arrive.
+@MainActor func heldRowCase(_ first: TerminalPane, _ panel: StepsPanelController) {
+    func get(_ element: AXUIElement, _ name: String) -> AnyObject? {
+        var value: CFTypeRef?
+        return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
+    }
+    func table(_ element: AXUIElement) -> AXUIElement? {
+        if get(element, "AXDescription") as? String == "Steps, newest first" { return element }
+        for child in get(element, "AXChildren") as? [AXUIElement] ?? [] { if let found = table(child) { return found } }
+        return nil
+    }
+    panel.view.table.selectRowIndexes([1], byExtendingSelection: false)
+    guard let list = table(AXUIElementCreateApplication(getpid())),
+          let held = (get(list, "AXSelectedRows") as? [AXUIElement])?.first else { env("no selected row") }
+    func seen() -> String {
+        "\(get(held, "AXIndex") as? Int ?? -1) \(get(held, "AXSelected") as? Bool ?? false) \(get(held, "AXDescription") as? String ?? "")"
+    }
+    let before = seen()
+    first.run("echo newer")
+    let after = seen()
+    check("ACCESSIBLE-HELD", before.hasPrefix("1 true ") && after == "2 true " + before.dropFirst(7), "'\(before)' became '\(after)'")
 }
 
 @MainActor func layoutCases(_ window: SpaceWindowController, _ first: TerminalPane) {

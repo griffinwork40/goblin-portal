@@ -51,9 +51,11 @@ struct StepsPromptEvidence: Equatable {
         if shellClosed { return "The shell has closed. You can still copy the command." }
         if stepRunning, lineEditorIsReading { return Self.unsure }  // "May have ended"
         if stepRunning || !shellInFront { return Self.busy }
-        return Self.unsure
+        return shellIsAlone ? Self.unsure : Self.alongside
     }
 
     static let busy = "Something is running in the terminal. You can still copy the command."
+    /// Can last as long as the tab, so it names the cause instead of sounding temporary.
+    static let alongside = "Another program is running alongside the shell. You can still copy the command."
     static let unsure = "The terminal may not be ready for a command. You can still copy it."
 }

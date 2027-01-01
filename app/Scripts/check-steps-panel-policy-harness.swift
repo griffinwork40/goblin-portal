@@ -73,9 +73,9 @@ check("STATE", [
     same(line(step("x"), .quiet(minutes: 2)).details.first,
          "No new output for 2 min. It may be working or waiting for you."),
     // Nothing about the terminal now unless the shell is known to be waiting.
-    same(line(npm), .init(shape: .finished, headline: "Last command: finished", details: [])),
+    same(line(npm), .init(shape: .finished, headline: "Last step: finished", details: [])),
     same(line(npm, waiting: true).details, ["The shell is waiting for you to type."]),
-    same(line(step("x", code: 3)).headline, "Last command: ended with code 3"),
+    same(line(step("x", code: 3)).headline, "Last step: ended with code 3"),
     same(line(npm, closed: true).details, ["The shell has closed."]),
     same(line(step("x"), .working, doubtful: true).headline, "May have ended")])
 
@@ -94,6 +94,8 @@ let missing: [(String, (inout StepsPromptEvidence) -> Void)] = [
 check("EVIDENCE", [
     holds(evidence().isWaiting && evidence().refusal == nil, "a plain prompt is refused"),
     holds(evidence { $0.shell = "bash"; $0.bracketedPaste = false }.isWaiting, "bash 3.2 is refused"),
+    same(evidence { $0.shellIsAlone = false }.refusal, StepsPromptEvidence.alongside),
+    same(evidence { $0.bracketedPaste = false }.refusal, StepsPromptEvidence.unsure),
     holds(!StepsPromptEvidence().isWaiting, "no evidence at all is accepted")]
     + missing.map { name, change in
         holds(!evidence(change).isWaiting && evidence(change).refusal?.isEmpty == false, "accepted: \(name)") })
