@@ -74,7 +74,7 @@ MUTANTS=(
   'any-shell-in-front@StepsPromptPolicy@PASSWORD@guardAllows, shellInFront, shellIsAlone,\n              let mode, !mode.canonical, !mode.echo else@guardAllows, mode != nil else'
   'guard-not-asked@StepsPanelController+Actions@GUARD@TerminalActionGuard.production.validates(host: self)@true'
   'key-binding-ignored@StepsPanelController+Actions@KEY-BINDING@?.count == 1@ != nil'
-  'always-waiting@StepsPanelController@SUBSHELL@waiting: evidence.isWaiting@waiting: !evidence.stepRunning'
+  'always-waiting@StepsPanelController@PASSWORD@waiting: evidence.isWaiting@waiting: !evidence.stepRunning'
   'exec-not-noticed@StepsPanelController@EXEC@{ evidence.stepRunning && evidence.lineEditorIsReading }@{ false }'
   'clock-never-stops@StepsPanelController@CLOCK-STOPS@            clock?.invalidate()\n@'
   'hidden-keeps-working@StepsPanelController@HIDDEN-SLEEPS@let live = placement != .none && view.window?.isVisible == true@let live = true'
