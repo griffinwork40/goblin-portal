@@ -124,6 +124,35 @@ final class HarnessApp: NSApplication {
 }
 nonisolated(unsafe) var keptObserver: AXObserver?
 
+// MARK: A screen reader that starts late
+
+/// The pane was open, and nothing had read it, when the screen reader started. The very first
+/// output after that is spoken, with no query in between to wake the element up.
+@MainActor func lateReaderCase(_ folder: URL) {
+    let pane = TerminalPane(config: AppConfig.defaults(), frame: NSRect(x: 0, y: 0, width: 640, height: 400), workingDirectory: folder)
+    let window = makeWindow(NSSize(width: 640, height: 400))
+    window.contentView = pane.documentView
+    window.orderFrontRegardless(); window.makeFirstResponder(pane.view)
+    pane.view.suspendsRenderingWhenNotVisible = false
+    pump(0.3); pane.view.feed(text: "waiting\r\n"); pump(0.3)
+    let idle = !pane.view.accessibilityText.isWatching
+    spoken = []
+    ScreenReader.shared.isRunning = true; pump(0.5)
+    let quiet = spoken.isEmpty
+    pane.view.feed(text: "first result\r\n"); pump(1)
+    check("LATE-READER", idle && quiet && spoken == ["first result"], "idle before \(idle), quiet \(quiet), \(spoken)")
+    // And a pane opened while it is already running, before the pane is in any window.
+    let second = TerminalPane(config: AppConfig.defaults(), frame: NSRect(x: 0, y: 0, width: 640, height: 400), workingDirectory: folder)
+    window.contentView = second.documentView; window.makeFirstResponder(second.view)
+    second.view.suspendsRenderingWhenNotVisible = false
+    pump(0.5); spoken = []
+    second.view.feed(text: "second result\r\n"); pump(1)
+    check("NEW-PANE", spoken == ["second result"], "\(spoken)")
+    second.documentWillClose()
+    ScreenReader.shared.isRunning = false
+    pane.documentWillClose(); window.orderOut(nil)
+}
+
 // MARK: Hidden typing, with real ptys
 
 @MainActor func hiddenTypingCases(_ folder: URL) {
@@ -138,12 +167,15 @@ nonisolated(unsafe) var keptObserver: AXObserver?
 
     let secret = terminal("/bin/sh", ["-c", "stty -echo; printf 'Password: '; read x; stty echo; printf 'got %d' ${#x}; sleep 5"])
     pump(5) { text(secret).contains("Password:") }
-    let during = secret.accessibilityText.isAccessibilityProtectedContent()
+    let hidden = secret.accessibilityText, during = hidden.isAccessibilityProtectedContent()
+    // Protected must not mean silenced: the prompt and everything above it stays readable.
+    let readable = text(secret).contains("Password:") && hidden.accessibilityRole() == .textArea && hidden.accessibilitySubrole() == nil
     secret.send(txt: "hunter2-demo\n")
     pump(5) { text(secret).contains("got 12") }
     let after = secret.accessibilityText.isAccessibilityProtectedContent(), prompt = text(secret)
     check("NO-ECHO", prompt.contains("got 12") && !prompt.contains("hunter2"), prompt.debugDescription)
     check("PROTECTED", during && !after, "at the prompt \(during), afterwards \(after)")
+    check("PROTECTED-READABLE", during && readable, "at the prompt, text \(text(secret).debugDescription)")
     secret.terminate()
 
     // Shell line editors echo by themselves with ECHO off. Sample prompts, typing and running

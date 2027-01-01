@@ -8,7 +8,7 @@
 //  copy runs in one `withLock`. The lock is not recursive: nothing in the closure may call a
 //  view API that locks (`getSelection`, `scrollPosition`, `getOptimalFrameSize`).
 //
-//  COST. Runs only when a client asks. A row is copied again only when its `BufferLine` or
+//  COST. Runs only once a client asks or VoiceOver starts. A row is copied again only when its `BufferLine` or
 //  that line's `generation` changed, and `TerminalAXWindow` bounds the number of rows.
 //
 

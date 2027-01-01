@@ -21,6 +21,9 @@ Control-Option. Write down what you heard next to any step that fails.
       and VoiceOver still responds straight away.
 - [ ] Open `less` on a long file, read a line, press `q`. The earlier text is back.
 
+- [ ] Turn VoiceOver off, open a new tab, turn VoiceOver on, then run `echo late`. "late" is read
+      without touching the terminal first.
+
 ## Announcements (2 minutes)
 
 These need the shell integration script (see `app/README.md`).

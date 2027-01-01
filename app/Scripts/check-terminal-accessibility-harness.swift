@@ -219,6 +219,7 @@ func findTextArea(_ element: AXUIElement, depth: Int = 0) -> AXUIElement? {
     while view.notifyUpdateChanges, Date().timeIntervalSince(limit) < 20 { view.feed(text: "z \(Date())\r\n"); pump(0.02) }
     check("IDLE-STOP", !view.notifyUpdateChanges && !ax.isWatching, "still watching after 20 s")
 
+    lateReaderCase(folder)
     hiddenTypingCases(folder)
     }
     pane.documentWillClose()

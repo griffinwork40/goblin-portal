@@ -89,6 +89,8 @@ mutant $R 's/|| (isHidden .*{/{/' focus KEY-COLLAPSED
 mutant $V 's/guard inside else { return nil }//' focus HIT
 mutant $E 's/private weak var view/private unowned var view/' focus DETACHED trap
 mutant $E 's/if unanswered >= Self.unansweredLimit/if unanswered < 0/' say IDLE-STOP
+mutant $P 's/if ScreenReader.shared.isRunning { view.*//' say LATE-READER
+mutant $E 's/me.text(view).value/view.isTypingHidden ? "" : me.text(view).value/' say PROTECTED-READABLE
 mutant $P 's/if isRunning { pane.screenReaderDidChange() }/pane.screenReaderDidChange()/; s/ScreenReader.shared.isRunning ? observeShellMarks() : nil/observeShellMarks()/' say IDLE
 mutant $V 's/ \&\& mode.c_lflag \& tcflag_t(ICANON) != 0//' say "PROMPT /bin/zsh"
 mutant TerminalPane+ShellExit.swift 's/announce(.shellEnded)//' say SAY-SHELL

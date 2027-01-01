@@ -115,6 +115,7 @@ extension TerminalPane {
     func screenReaderDidChange() {
         announcements.commandStarted = nil
         announcements.observation = ScreenReader.shared.isRunning ? observeShellMarks() : nil
+        if ScreenReader.shared.isRunning { view.accessibilityText.screenReaderStarted() }
     }
 
     /// The source of "a command started / ended"; see TRUST above. Events arrive on

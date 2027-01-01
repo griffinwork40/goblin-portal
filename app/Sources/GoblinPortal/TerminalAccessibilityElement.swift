@@ -6,7 +6,7 @@
 //  GoblinPortalTerminalView+Accessibility.swift. Index arithmetic is in
 //  TerminalAccessibilityText.swift, copying in +AccessibilitySnapshot.swift.
 //
-//  IDLE COST. Nothing here runs until a client reads text. The first read turns on
+//  IDLE COST. Nothing here runs until a client reads text or VoiceOver starts. That turns on
 //  SwiftTerm's `notifyUpdateChanges`, which makes each drawn frame call `contentDidChange()`.
 //  If nobody reads for `unansweredLimit` notifications, and VoiceOver is off, it turns off.
 //
@@ -77,12 +77,24 @@ final class TerminalAccessibilityElement: NSAccessibilityElement {
     /// The snapshot for a client's query.
     private func text(_ view: GoblinPortalTerminalView) -> TerminalAXDocument {
         unanswered = 0
-        if !isWatching {
-            isWatching = true
-            view.notifyUpdateChanges = true
-        }
+        watch(view)
         if let document, now - capturedAt < Self.reuse { return document }
         return refresh(view)
+    }
+
+    private func watch(_ view: GoblinPortalTerminalView) {
+        guard !isWatching else { return }
+        isWatching = true
+        view.notifyUpdateChanges = true
+    }
+
+    /// A screen reader started. It may say nothing about this pane until something changes, so
+    /// waiting for its first query could lose the next output. This also notes where the text
+    /// ends now, so that only what follows is spoken.
+    func screenReaderStarted() {
+        guard let view else { return }
+        watch(view)
+        contentDidChange()
     }
 
     private var selectedRange: NSRange {
