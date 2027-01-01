@@ -243,7 +243,7 @@ _gp_precmd() {
     _gp_osc "133;A"
     _gp_encode_pwd
     _gp_osc "7;file://${HOSTNAME}${_gp_pwd_encoded}"
-    [[ -n "$traced" ]] && set -x
+    if [[ -n "$traced" ]]; then set -x; fi
     return "$exit_status"
 }
 
