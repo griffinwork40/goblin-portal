@@ -30,6 +30,11 @@ extension LiveWorld {
                 let lines = sh.text.split(whereSeparator: \.isNewline)
                 expect(lines.contains("flags=kept"), "set -a or set -x was lost")
                 expect(lines.contains("user_var=1"), "set -a no longer exports")
+                // `set -T` traces functions and subshells, our prompt functions included.
+                let traced = shell(kind, rc: "set -T")
+                for line in ["true", "", "(true)", "false"] { traced.run(line) }
+                expectEqual(traced.log.steps.map(\.state), [.ended(code: 0), .ended(code: 1)])
+                expectEqual(traced.payloads.filter { $0.hasPrefix("C") }.count, 2)
             }
         }
     }
@@ -52,6 +57,10 @@ extension LiveWorld {
                 let sh = shell(kind)
                 withholds(sh, setup: "HISTORY_IGNORE='(ls|secret*)'")
                 expectEqual(sh.log.steps.dropLast().last?.rawCommand, "true before")
+                // zsh reads the pattern with the user's options, and so must we.
+                withholds(shell(kind, rc: "setopt KSH_GLOB; HISTORY_IGNORE='@(ls|secret) *'"))
+                withholds(shell(kind, rc: "HISTORY_IGNORE='*~*'"), "secret hunter2~")
+                withholds(shell(kind, rc: "setopt ERR_RETURN; HISTORY_IGNORE='secret*'"))
             }
             check("zsh-BAD-PATTERN") {
                 for pattern in ["(ls|pass", "[a"] {
@@ -137,26 +146,25 @@ extension LiveWorld {
         }
     }
 
-    /// The worst line (2 KB, every byte escaped). The limit is over twice what it takes,
-    /// so only a return of the byte-at-a-time walk, not a busy machine, can cross it.
+    /// What Return costs on the worst line (2 KB, every byte escaped), counted in shell
+    /// commands rather than milliseconds so a busy machine cannot change the answer: about
+    /// 1000 in bash and 20 in zsh, against 18000 for a walk byte by byte. It does not see
+    /// one command becoming slower.
     func cost(_ kind: ShellKind) {
         guard kind == .bash || kind == .zsh else { return }
         check("\(kind.rawValue)-COST") {
-            let sh = shell(kind)
             let line = ": '" + String(repeating: "é", count: 1020) + "'"
-            var times: [Double] = []
-            for _ in 0..<5 {
-                sh.send(line)
-                sh.settle(0.2)
-                let count = sh.log.steps.count, start = Date()
-                sh.send("\r")
-                expect(sh.pump(5) { sh.log.steps.count > count }, "no step")
-                times.append(Date().timeIntervalSince(start) * 1000)
-                sh.settle(0.1)
-            }
+            let sh = shell(kind, rc: "gate_line=\"\(line)\"; gate_n=0")
+            sh.run(line, timeout: 20)
             let sent = sh.log.steps.last?.rawCommand ?? ""
             expect(sent.utf8.count > 1000 && line.hasPrefix(sent), "the text is wrong")
-            expect(times.min()! < 22, "Return took \(times.map { Int($0) }) ms")
+            if kind == .bash { sh.run("set -T") }  // or the trap does not see into functions
+            let call = kind == .bash ? "_gp_step_cut \"$gate_line\"" : "_gp_step_text \"$gate_line\" 0"
+            sh.run("trap 'gate_n=$((gate_n+1))' DEBUG; \(call); trap - DEBUG; echo work=$gate_n", timeout: 30)
+            // The echoed line has `work=$`, so only the printed number matches.
+            let printed = sh.text.range(of: "work=[0-9]+", options: .regularExpression).map { sh.text[$0].dropFirst(5) }
+            let count = printed.flatMap { Int($0) } ?? 0
+            expect((5..<3000).contains(count), "commands run: \(count)")
         }
     }
 }

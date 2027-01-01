@@ -121,8 +121,10 @@ struct LiveWorld {
     /// The token must not reach children or the screen.
     private func privacy(_ kind: ShellKind) {
         // All of it on before the install line, where the token is first read.
-        let rc = kind == .zsh ? "setopt ALL_EXPORT XTRACE" : kind == .bash ? "set -a; set -x"
-            : "set -g fish_trace 1; set -gx _gp_step_token x; set -gx _gp_step_seq 1"
+        // Our names already exported, as from a parent that leaked them, must not stay so.
+        let rc = kind == .zsh ? "export _gp_step_token=x; setopt ALL_EXPORT XTRACE"
+            : kind == .bash ? "export _gp_step_token=x; set -a; set -x"
+            : "set -g fish_trace all; set -gx _gp_step_token x; set -gx _gp_step_seq 1"
         let sh = shell(kind, rc: rc)
         check("\(kind.rawValue)-TOKEN-HIDDEN") {
             sh.run("true")  // so that every variable has been set once
