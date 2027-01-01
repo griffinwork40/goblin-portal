@@ -13,8 +13,10 @@
 //  WIRE FORMAT. Fields after the standard ones, `;`-separated `key=value`:
 //    133;C;gpt=<token>;gpn=<n>;gpd=<dir>[;gpc=<command>[;gpx=1]|;gph=1]
 //    133;D;<exit code>;gpt=<token>;gpn=<n>
-//  gpn counts commands within one launch. gpd and gpc are percent-encoded. gpx: the text
-//  was cut. gph: the shell was told not to record this line, so the text was not sent.
+//  gpn counts commands within one launch. gpd and gpc are percent-encoded; gpc may leave
+//  printable ASCII other than '%' and ';' as it is. gpx: the text was cut. gph: the shell
+//  was told not to record this line, or that cannot be ruled out, so the text was not sent.
+//  An empty exit code means the shell could not tell (fish, after Control-Z or fg).
 //  `GC`/`GD` are the same marks from fish 4, whose own C/D are native and carry no token.
 //
 //  THREAT MODEL. This defends against forged terminal OUTPUT: a file you `cat`, a log, an
@@ -26,6 +28,10 @@
 //      of a Homebrew fish after it was unset; it did not for /bin/zsh or /bin/bash (both
 //      observed 2027-01-01 by another process of the same user).
 //    - Code the shell itself runs (a sourced file, a plugin, `eval`) can read the variable.
+//    - Listing variables PRINTS it: `set` in bash and fish, `typeset -m '_gp*'` in zsh
+//      (plain `set` and `typeset -p` there do not). It is then in the scrollback and in
+//      anything that copied it, and whoever reads it can forge this pane's steps until the
+//      shell is restarted. It opens nothing else. `set -x` and fish_trace do not print it.
 //    - A recorder wrapped around the whole session sees every mark.
 //
 
@@ -45,8 +51,8 @@ struct StepMark: Equatable, Sendable {
 
     static let environmentVariable = "GOBLIN_PORTAL_STEP_TOKEN"
 
-    /// Largest payload looked at. The scripts cap the text at 2048 bytes (fish: 2048
-    /// characters, so at most 8192 bytes), three bytes each once encoded, plus a path.
+    /// Largest payload looked at. The scripts cap the text at 2048 bytes (bash: 1024;
+    /// fish: 2048 characters, so at most 8192 bytes), three bytes each once encoded, plus a path.
     static let maximumPayloadBytes = 32 * 1024
 
     /// 128 random bits as hex. `SystemRandomNumberGenerator` is documented as

@@ -4,7 +4,7 @@
 # CommandStep.swift, CommandStepWording.swift and StepActivityPolicy.swift, then:
 #   model  parsing, token, order, restart, limits, wording, printable text (harness.swift)
 #   live   the SHIPPED shell-integration scripts in real zsh, /bin/bash 3.2 and fish on a
-#          pty, their output parsed into a real CommandStepLog (shells.swift, live.swift):
+#          pty, their output parsed into a real CommandStepLog (shells, live, rules.swift):
 #          command text, history rules, forged and replayed marks, a nested shell, token
 #          kept from children and from `set -x`, hidden typing versus line editors,
 #          vim and less.
@@ -42,7 +42,8 @@ prepare() {  # <dir>: copies of everything under test
     for f in "${FILES[@]}"; do cp "$SRC/$f.swift" "$1/" || return 2; done
     cp Resources/shell-integration.* "$1/res/" || return 2
     cp Scripts/check-command-steps-harness.swift "$1/main.swift" || return 2
-    cp Scripts/check-command-steps-shells.swift Scripts/check-command-steps-live.swift "$1/" || return 2
+    cp Scripts/check-command-steps-shells.swift Scripts/check-command-steps-live.swift \
+        Scripts/check-command-steps-rules.swift "$1/" || return 2
 }
 compile() {  # <dir>
     swiftc -o "$1/run" "$1"/*.swift 2>"$1/compile.log" && return 0
@@ -70,6 +71,9 @@ TerminalPane+ShellExit.swift@endSteps()
 TerminalPane+Document.swift@endSteps()
 ShellIntegration.swift@state.onPayload?(data)
 WIRING
+    # Once the process runs, SwiftTerm's io thread reads the handler without a lock.
+    awk '/^ *registerShellIntegration\(/ {r=NR} /^ *view.startProcess\(/ {s=NR} END {exit !(r && s && r < s)}' \
+        "$SRC/TerminalPane+Launch.swift" || { echo "  FAIL WIRING the handler is set after the launch"; bad=1; }
     [[ $bad == 0 ]] && echo "  ok   MEMORY-ONLY, WIRING"
     return $bad
 }
@@ -92,8 +96,29 @@ MUTANTS=(
   'no-limit@CommandStep.swift@BOUNDS@guard dropped > 0 else@guard dropped > 99 else'
   'bidi-not-shown@CommandStepWording.swift@VISIBLE@if isDeceptive(scalar) {@if false {'
   'canonical-ignored@StepActivityPolicy.swift@zsh-HIDDEN-TYPING@!mode.echo, mode.canonical@!mode.echo'
-  'zsh-token-exported@res/shell-integration.zsh@zsh-TOKEN-HIDDEN@unset GOBLIN_PORTAL_STEP_TOKEN\n@'
-  'bash-trace-shows-token@res/shell-integration.bash@bash-TOKEN-HIDDEN@_gp_step_token:+1}@_gp_step_token:-}'
+  'zsh-token-exported@res/shell-integration.zsh@zsh-TOKEN-HIDDEN@    unset GOBLIN_PORTAL_STEP_TOKEN\n@'
+  'bash-trace-shows-token@res/shell-integration.bash@bash-TOKEN-HIDDEN@{ set +ax; } 2>/dev/null@{ set +a; } 2>/dev/null'
+  'bash-exports-helpers@res/shell-integration.bash@bash-TOKEN-HIDDEN@{ set +ax; } 2>/dev/null@{ set +x; } 2>/dev/null'
+  'bash-loses-user-flags@res/shell-integration.bash@bash-USER-STATE@case $_gp_opts in *a*) set -a ;; esac@:'
+  'zsh-rc-trace-shows-token@res/shell-integration.zsh@zsh-TOKEN-HIDDEN@_gp_take_token() {\n    setopt localoptions noxtrace noallexport@_gp_take_token() {\n    setopt localoptions noallexport'
+  'zsh-exports-helpers@res/shell-integration.zsh@zsh-TOKEN-HIDDEN@typeset -g +x _gp_in_screen _gp_tmux_passthrough _gp_step_max@'
+  'zsh-token-listed@res/shell-integration.zsh@zsh-TOKEN-HIDDEN@typeset -gH@typeset -g'
+  'fish-trace-shows-token@res/shell-integration.fish@fish-TOKEN-HIDDEN@        set -l fish_trace\n@'
+  'fish-token-stays-exported@res/shell-integration.fish@fish-TOKEN-HIDDEN@set -gu _gp_step_token@set -g _gp_step_token'
+  'zsh-clobbers-match@res/shell-integration.zsh@zsh-USER-STATE@local LC_ALL=C MATCH MBEGIN MEND\n    REPLY@local LC_ALL=C\n    REPLY'
+  'zsh-text-clobbers-match@res/shell-integration.zsh@zsh-USER-STATE@cut="" MATCH MBEGIN MEND@cut=""'
+  'zsh-nounset-abort@res/shell-integration.zsh@zsh-USER-STATE@"${TMUX:-}"@"$TMUX"'
+  'zsh-no-HISTORY_IGNORE@res/shell-integration.zsh@zsh-HISTORY-IGNORE@if [[ -n "${HISTORY_IGNORE-}" ]]@if false'
+  'zsh-bad-pattern-escapes@res/shell-integration.zsh@zsh-BAD-PATTERN@TRY_BLOCK_ERROR=0@:'
+  'zsh-hook-ignored@res/shell-integration.zsh@zsh-ADDHISTORY-HOOK@(( ${+functions[zshaddhistory]} || ${#zshaddhistory_functions} )) && return@'
+  'bash-no-HISTIGNORE@res/shell-integration.bash@bash-HISTIGNORE@[[ -n "${HISTIGNORE:-}" ]]@false'
+  'bash-history-off@res/shell-integration.bash@bash-HISTORY-OFF@[[ -o history ]] || { REPLY=";gph=1"; return; }@'
+  'bash-preexec-trusted@res/shell-integration.bash@bash-PREEXEC-HISTORY@|| ! -o history ]] || _gp_history_filtered; then@]]; then'
+  'fish-no-should-add@res/shell-integration.fish@fish-SHOULD-ADD@functions -q fish_should_add_to_history@false'
+  'fish-stop-reads-finished@res/shell-integration.fish@fish-STOPPED@test "$stopped" = "$_gp_step_stopped" -a@test 1 = 1 -a'
+  'fish-fg-reads-finished@res/shell-integration.fish@fish-STOPPED@; and set -gu _gp_step_unsure 1@'
+  'bash-slow-encoder@res/shell-integration.bash@bash-COST@    for (( i = 0@    _gp_urlencode "$text"; return\n    for (( i = 0'
+  'zwnj-not-shown@CommandStepWording.swift@VISIBLE@case 0x200C...0x200D where@case 0x200C, 0x200D where'
   'zsh-ignores-history-rule@res/shell-integration.zsh@zsh-WITHHELD@[[ -o histignorespace ]] && ignore_space=1@'
   'bash-ignores-history-rule@res/shell-integration.bash@bash-WITHHELD@if _gp_history_filtered && [[ "$line"@if false && [[ "$line"'
 )

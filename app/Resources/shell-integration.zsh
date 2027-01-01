@@ -87,7 +87,7 @@ fi
 # an instant supplement, not a replacement.
 
 _gp_tmux_passthrough=0
-if [[ -n "$TMUX" ]]; then
+if [[ -n "${TMUX:-}" ]]; then  # `:-`: an unset name aborts this file under NO_UNSET
     _gp_pt=$(tmux show -gqv allow-passthrough 2>/dev/null)
     [[ "$_gp_pt" == "on" || "$_gp_pt" == "all" ]] && _gp_tmux_passthrough=1
     unset _gp_pt
@@ -130,7 +130,8 @@ _gp_urlencode() {
     setopt extendedglob
     # LC_ALL=C makes the shell treat the string as raw bytes (one character = one
     # octet), so each match is exactly one UTF-8 byte.
-    local LC_ALL=C
+    # MATCH, MBEGIN and MEND are what (#m) sets; without `local` the user's are overwritten.
+    local LC_ALL=C MATCH MBEGIN MEND
     REPLY="${1//(#m)[^a-zA-Z0-9_.~\/-]/%${(l:2::0:)$(([##16]#MATCH))}}"
 }
 
@@ -143,45 +144,62 @@ _gp_urlencode() {
 #
 # The env variable is removed so children do not inherit it, and a second `source`
 # (when it is already gone) keeps the token and the count from the first.
-if [[ -n "${GOBLIN_PORTAL_STEP_TOKEN:-}" ]]; then
-    typeset -gH _gp_step_token="$GOBLIN_PORTAL_STEP_TOKEN"  # -H: `set` lists no value
-    typeset -g +x _gp_step_token  # separate: under ALL_EXPORT the assignment exports it
-fi
-unset GOBLIN_PORTAL_STEP_TOKEN
+#
+# In a function so NO_XTRACE can be local: an rc file that already ran `set -x` would
+# otherwise print the token here. NO_ALL_EXPORT: an assignment would export it.
+_gp_take_token() {
+    setopt localoptions noxtrace noallexport
+    if [[ -n "${GOBLIN_PORTAL_STEP_TOKEN:-}" ]]; then
+        typeset -gH _gp_step_token="$GOBLIN_PORTAL_STEP_TOKEN"  # -H: `set` lists no value
+    fi
+    unset GOBLIN_PORTAL_STEP_TOKEN
+}
+_gp_take_token
+unfunction _gp_take_token
 
 # Longest command text sent, in bytes before encoding.
-typeset -g +x _gp_step_max=2048
+_gp_step_max=2048
+
+# An rc file running under ALL_EXPORT exported everything assigned above.
+typeset -g +x _gp_in_screen _gp_tmux_passthrough _gp_step_max
 
 # Put the directory's encoding in _gp_pwd_encoded, redoing it only when $PWD changed.
 _gp_encode_pwd() {
     [[ "$PWD" == "${_gp_pwd_raw-}" ]] && return
     local REPLY
     _gp_urlencode "$PWD"
-    typeset -g +x _gp_pwd_raw="$PWD" _gp_pwd_encoded="$REPLY"
+    typeset -g _gp_pwd_raw="$PWD" _gp_pwd_encoded="$REPLY"
 }
 
 # $1 = the typed line, $2 = 1 when HIST_IGNORE_SPACE is on. Sets $REPLY to the text
 # fields, or to gph=1 when zsh was told to keep the line out of history: a leading
-# space, an alias that expands to one, or HISTORY_IGNORE. A zshaddhistory hook's
-# refusal cannot be seen from here, so such a line IS reported.
+# space, an alias that expands to one, or HISTORY_IGNORE. A zshaddhistory hook can refuse
+# a line too, and its answer cannot be seen from here (preexec gets the text either way),
+# so with any such hook installed no text is sent at all.
 _gp_step_text() {
     emulate -L zsh
     setopt extendedglob
-    REPLY=""
+    REPLY=";gph=1"
+    (( ${+functions[zshaddhistory]} || ${#zshaddhistory_functions} )) && return
     if [[ "$2" == 1 ]]; then
-        [[ "$1" == ' '* ]] && { REPLY=";gph=1"; return }
+        [[ "$1" == ' '* ]] && return
         local word
         for word in ${(z)1}; do
-            [[ "${aliases[$word]-}${galiases[$word]-}" == ' '* ]] && { REPLY=";gph=1"; return }
+            [[ "${aliases[$word]-}${galiases[$word]-}" == ' '* ]] && return
         done
     fi
-    if [[ -n "${HISTORY_IGNORE-}" && "$1" == ${~HISTORY_IGNORE} ]]; then
-        REPLY=";gph=1"; return
+    if [[ -n "${HISTORY_IGNORE-}" ]]; then
+        # A malformed pattern is an error that would end the whole hook, so no C and no D.
+        # `always` clears it, and a pattern that cannot be read withholds the text.
+        local allowed=""
+        { { [[ "$1" == ${~HISTORY_IGNORE} ]] || allowed=1 } always { TRY_BLOCK_ERROR=0 } } 2>/dev/null
+        [[ -n "$allowed" ]] || return
     fi
-    local LC_ALL=C cut=""
+    # Printable ASCII goes as it is except '%' and the separator ';': escaping every space
+    # and quote, as a URL needs, is most of the work on a long line.
+    local LC_ALL=C cut="" MATCH MBEGIN MEND
     (( ${#1} > _gp_step_max )) && cut=";gpx=1"
-    _gp_urlencode "${1[1,$_gp_step_max]}"
-    REPLY=";gpc=${REPLY}${cut}"
+    REPLY=";gpc=${${1[1,$_gp_step_max]}//(#m)[^ -\$\&-:<-\~]/%${(l:2::0:)$(([##16]#MATCH))}}${cut}"
 }
 
 # ── OSC 133 hooks ─────────────────────────────────────────────────────────────
@@ -192,12 +210,12 @@ _gp_step_text() {
 # the ordering is guaranteed — two separate hooks could interleave.
 _gp_precmd() {
     local exit_status=$?  # capture before anything else changes $?
-    setopt localoptions noxtrace  # `set -x` must not print the step token
+    setopt localoptions noxtrace noallexport  # nothing may print or export the step token
 
     # OSC 133 D — command finished. Only emit if a command actually ran (i.e.
     # preexec ran before this precmd). The _gp_cmd_running guard prevents a
     # spurious D on the very first prompt after sourcing, before any command.
-    if [[ -n "$_gp_cmd_running" ]]; then
+    if [[ -n "${_gp_cmd_running:-}" ]]; then
         _gp_osc "133;D;${exit_status}${_gp_step_token:+;gpt=${_gp_step_token};gpn=${_gp_step_seq}}"
         unset _gp_cmd_running
     fi
@@ -221,15 +239,15 @@ _gp_preexec() {
     # `cd X` the shell may have moved before the app sees C.
     local fields="" REPLY="" ignore_space=0
     [[ -o histignorespace ]] && ignore_space=1
-    setopt localoptions noxtrace
+    setopt localoptions noxtrace noallexport
     if [[ -n "${_gp_step_token:-}" ]]; then
-        typeset -gi +x _gp_step_seq=$(( ${_gp_step_seq:-0} + 1 ))
+        typeset -gi _gp_step_seq=$(( ${_gp_step_seq:-0} + 1 ))
         _gp_encode_pwd
         _gp_step_text "$1" "$ignore_space"
         fields=";gpt=${_gp_step_token};gpn=${_gp_step_seq};gpd=${_gp_pwd_encoded}${REPLY}"
     fi
     _gp_osc "133;C${fields}"
-    _gp_cmd_running=1
+    typeset -g _gp_cmd_running=1
 }
 
 autoload -Uz add-zsh-hook

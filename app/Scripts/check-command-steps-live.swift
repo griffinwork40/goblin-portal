@@ -15,6 +15,7 @@ struct LiveWorld {
         print("live: \(kind.rawValue)")
         basics(kind); text(kind); withheld(kind); forged(kind); privacy(kind)
         nested(kind); hiddenTyping(kind); noToken(kind)
+        userState(kind); historyRules(kind); stopped(kind); lastMark(kind); cost(kind)
     }
 
     private func basics(_ kind: ShellKind) {
@@ -63,7 +64,7 @@ struct LiveWorld {
             let step = sh.log.steps.last
             expectEqual(step?.isTruncated, true)
             let command = step?.rawCommand ?? ""
-            expect(command.hasPrefix("true éé") && command.count > 1000 && command.count <= 2048
+            expect(command.hasPrefix("true éé") && command.count > 400 && command.count <= 2048
                    && !command.contains("\u{FFFD}"), "cut text has \(command.count) characters")
             expectEqual(step?.state, .ended(code: 0))
         }
@@ -119,11 +120,23 @@ struct LiveWorld {
 
     /// The token must not reach children or the screen.
     private func privacy(_ kind: ShellKind) {
-        let allExport = kind == .zsh ? "setopt ALL_EXPORT" : kind == .bash ? "set -a" : ""
-        let sh = shell(kind, rc: allExport)
+        // All of it on before the install line, where the token is first read.
+        let rc = kind == .zsh ? "setopt ALL_EXPORT XTRACE" : kind == .bash ? "set -a; set -x"
+            : "set -g fish_trace 1; set -gx _gp_step_token x; set -gx _gp_step_seq 1"
+        let sh = shell(kind, rc: rc)
         check("\(kind.rawValue)-TOKEN-HIDDEN") {
+            sh.run("true")  // so that every variable has been set once
+            let before = sh.raw.count
             sh.run("/usr/bin/env")
-            expect(sh.text.contains("TERM_PROGRAM=GoblinPortal"), "env printed nothing")
+            let printed = String(decoding: sh.raw[before...], as: UTF8.self)
+            expect(printed.contains("TERM_PROGRAM=GoblinPortal"), "env printed nothing")
+            let exported = printed.split(whereSeparator: \.isNewline).filter {  // "\r\n" is one Character
+                // An assignment; `set -x` prints other lines that start with our names.
+                $0.range(of: "^(_gp_[a-z_]+=|BASH_FUNC__gp_|PROMPT_COMMAND=.*_gp_)", options: .regularExpression) != nil
+            }
+            expect(exported.isEmpty, "exported: \(exported)")
+            // zsh can keep the value out of a plain listing; bash and fish cannot (StepMark.swift).
+            if kind == .zsh { sh.run("set"); sh.run("typeset -p") }
             if !kind.isFish { sh.run("set -x"); sh.run("true"); sh.run("false") }
             expectEqual(sh.log.steps.last?.state, .ended(code: kind.isFish ? 0 : 1))
             let marks = sh.payloads.filter { $0.contains(sh.token) }.count
@@ -183,7 +196,9 @@ struct LiveWorld {
     private func noToken(_ kind: ShellKind) {
         let sh = shell(kind, withToken: false)
         check("\(kind.rawValue)-NO-TOKEN") {
-            sh.run("false")
+            expect(sh.payloads.contains { $0.hasPrefix("A") }, "no prompt")
+            expect(sh.run("false"), "no prompt after the command")
+            expect(sh.payloads.contains { $0.hasPrefix("D;1") }, "no end mark: \(sh.payloads)")
             expect(sh.log.steps.isEmpty, "a step without a token")
             expect(!sh.payloads.contains { $0.contains("gpt=") || $0.hasPrefix("G") }, "step fields: \(sh.payloads)")
             if kind != .fishNative { expectEqual(sh.payloads.suffix(3), ["C", "D;1", "A"]) }

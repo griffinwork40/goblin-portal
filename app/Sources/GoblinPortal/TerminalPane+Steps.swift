@@ -56,12 +56,19 @@ extension TerminalPane {
     }
 
     /// The shell exited or the pane is closing.
+    ///
+    /// A last end mark is not lost to this: SwiftTerm drains and parses the pty before it
+    /// queues the exit on main (`LocalProcess.childDidExit`), and marks are queued on main
+    /// from that parse, so they run first. Only a drain over its 0.5 s limit could drop one.
+    /// A shell that dies inside a command (`exit`, `kill $$`) never sends an end mark.
     func endSteps() {
         steps.log.endShell()
         stepsDidChange()
     }
 
-    /// Poll only while a step runs.
+    /// Poll only while a step runs. After `exec zsh` that is until the shell exits: the new
+    /// shell has no token, and its prompt looks the same as that of a shell started inside
+    /// the step, so nothing trustworthy says the step is over.
     private func stepsDidChange() {
         let steps = steps
         steps.timer?.invalidate()
