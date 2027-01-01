@@ -91,6 +91,8 @@ extension CommandPalette {
         PaletteCommand("Toggle Sidebar",              key: "⌘B",     action: #selector(NSSplitViewController.toggleSidebar(_:))),
         PaletteCommand("Show Explorer",               key: "⌘⇧E",    action: #selector(SpaceViewController.showExplorerSidebar(_:))),
         PaletteCommand("Show Source Control",         key: "⌃⇧G",    action: #selector(SpaceViewController.showSourceControlSidebar(_:))),
+        PaletteCommand("Show Steps",                  key: "⌘⌥S",    action: #selector(SpaceViewController.toggleStepsPanel(_:))),
+        PaletteCommand("Go to Steps",                 key: "⌃⌘S",    action: #selector(SpaceViewController.focusStepsPanel(_:))),
         PaletteCommand("Enter Full Screen",           key: "⌃⌘F",    action: #selector(NSWindow.toggleFullScreen(_:))),
         // Splits — greyed out by validateUserInterfaceItem when inappropriate
         PaletteCommand("Split Right",                 key: "⌘⇧\\",   action: #selector(SpaceViewController.splitHorizontal(_:))),

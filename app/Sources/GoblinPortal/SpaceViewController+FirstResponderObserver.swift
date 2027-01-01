@@ -137,6 +137,8 @@ extension SpaceViewController {
     ///
     /// If there is no active split, this is a fast no-op (splitPeers lookup returns nil).
     private func handleFirstResponderChange(in window: NSWindow) {
+        // Outside the split check below: the Steps panel follows focus in every layout.
+        updateStepsPanelPane()
         guard let primary = activeDocument,
               let entry = splitPeers[ObjectIdentifier(primary)] else { return }
         // Guard: the new first responder must live inside one of the split leaf

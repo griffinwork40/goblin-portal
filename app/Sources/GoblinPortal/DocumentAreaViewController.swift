@@ -36,6 +36,14 @@ final class DocumentAreaViewController: NSViewController {
     // already uses — no Auto Layout, no NSSplitView (see the header comment above).
     let container = SplitContainerView()
 
+    /// The Steps panel, when it is on (SpaceViewController+StepsPanel.swift).
+    var stepsPanel: StepsPanelController? {
+        didSet {
+            if let panel = stepsPanel?.view { view.addSubview(panel) }
+            viewDidLayout()  // now, so a terminal is resized once
+        }
+    }
+
     private var isStripVisible = false
     /// KVO on the window's `contentLayoutRect`; installed by `+SafeArea.swift`.
     var layoutRectObservation: NSKeyValueObservation?
@@ -107,6 +115,15 @@ final class DocumentAreaViewController: NSViewController {
         }
         view.needsLayout = true
         viewDidLayout()
+    }
+
+    /// Recolour everything here that is drawn from the theme but is not a document.
+    func applyChrome(config: AppConfig) {
+        strip.apply(
+            background: config.effectiveBackground, foreground: config.effectiveForeground,
+            accent: config.effectiveAccent)
+        container.applyDividerColor(config.effectiveForeground)  // SplitContainerView+Appearance.swift
+        stepsPanel?.apply(config: config)
     }
 
     /// Present a single document view, with no split. Delegates to the container's
@@ -181,8 +198,9 @@ final class DocumentAreaViewController: NSViewController {
 
         // The backdrop always fills the full area below the strip — it is the
         // base layer that shows the terminal background colour through the inset.
-        let contentArea = NSRect(
+        var contentArea = NSRect(
             x: 0, y: 0, width: bounds.width, height: bounds.height - stripHeight)
+        if let stepsPanel { contentArea = stepsPanel.place(in: contentArea) }
         paddingBackdrop.frame = contentArea
 
         // Apply terminal padding as frame insets on the container. When padding is

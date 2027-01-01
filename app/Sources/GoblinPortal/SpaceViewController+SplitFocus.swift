@@ -113,6 +113,9 @@ extension SpaceViewController {
         case #selector(moveFocusLeft(_:)), #selector(moveFocusRight(_:)),
              #selector(moveFocusUp(_:)), #selector(moveFocusDown(_:)):
             return activeDocument.map { hasSplit(for: $0) } ?? false
+        case #selector(toggleStepsPanel(_:)):
+            (item as? NSMenuItem)?.state = StepsPanelPreference.isOn ? .on : .off
+            return true
         default:
             return super.validateUserInterfaceItem(item)
         }
