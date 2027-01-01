@@ -68,10 +68,10 @@ fi
 MUTANTS=(
   'no-prompt-command-guard@bash@B2@    [[ "${PROMPT_COMMAND[*]}" == *"$BASH_COMMAND"* ]] && return 0\n@'
   'no-byte-mask@bash@B5@$(( code & 255 ))@$code'
-  'no-c-locale@bash@B5@    local LC_ALL=C\n@'
+  'no-c-locale@bash@B5@    local LC_ALL=C\n    local rest=@    local rest='
   'trap-returns-nonzero@bash@B6@[[ -n "${_gp_at_prompt:-}" ]] || return 0@[[ -n "${_gp_at_prompt:-}" ]] || return 1'
   'precmd-drops-status@bash@B4@    return "$exit_status"\n@'
-  'no-running-guard@bash@B1@    if [[ -n "${_gp_cmd_running:-}" ]]; then\n        _gp_osc "133;D;${exit_status}"@    if true; then\n        _gp_osc "133;D;${exit_status}"'
+  'no-running-guard@bash@B1@    if [[ -n "${_gp_cmd_running:-}" ]]; then\n        _gp_osc@    if true; then\n        _gp_osc'
   'fish-always-emits-133@fish@F1@if not status test-feature mark-prompt 2>/dev/null@if true'
   'bash-no-ptmux-detection@bash@B14@    if [[ "$_gp_pt" == "on" || "$_gp_pt" == "all" ]]; then\n        _gp_tmux_passthrough=1\n    fi@    if false; then\n        _gp_tmux_passthrough=1\n    fi'
   'bash-no-ptmux-wrap@bash@B14@        printf '"'"'\033Ptmux;\033\033]%s\033\\\033\\'"'"' "$payload"@        printf '"'"'\033]%s\a'"'"' "$payload"'

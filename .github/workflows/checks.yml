@@ -123,6 +123,7 @@ jobs:
             check-command-outcome.sh \
             check-close-confirm.sh \
             check-shell-integration.sh \
+            check-command-steps.sh \
             check-dock-attention.sh \
             check-notification-permission.sh \
             check-cwd-follow.sh \

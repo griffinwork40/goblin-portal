@@ -114,13 +114,14 @@ extension TerminalPane {
 
     // MARK: OSC 133 setup
 
-    /// Register OSC 133 handlers on `terminal`. Called from `start()` after the process
-    /// has been kicked off — `getTerminal()` is valid at that point.
+    /// Register OSC 133 handlers on `terminal`. Called BEFORE the process
+    /// starts: everything set here is read on the io thread afterwards, without a lock.
     ///
     /// The callback routes through `CommandOutcome.of` — a pure-function policy layer
     /// shared across engine paths — so any engine produces identical status dots from
     /// identical inputs.
-    func registerShellIntegration() {
+    /// `onStepMark` receives every payload for the step log (TerminalPane+Steps.swift).
+    func registerShellIntegration(onStepMark: @escaping @Sendable (ArraySlice<UInt8>) -> Void) {
         let terminal = view.getTerminal()
         let state = ShellIntegration.register(
             on: terminal,
@@ -184,6 +185,7 @@ extension TerminalPane {
                 self.handleCommandStartForTitle()
             }
         }
+        state.onPayload = onStepMark
         // Retain the state for the pane's lifetime. The handler closure already holds
         // a strong reference to `state`, but keeping it here too means the state is
         // reachable for diagnostics and future introspection without traversing the

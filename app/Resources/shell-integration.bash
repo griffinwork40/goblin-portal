@@ -42,6 +42,20 @@
 [[ $- == *i* ]] || return 0
 # Sourcing twice would prepend twice and emit every sequence twice.
 [[ -n "${_gp_installed:-}" ]] && return 0
+
+# Turn `set -x` and `set -a` off around our own code, so it can neither print the step
+# token nor export our variables and functions to children. Calls never nest.
+_gp_quiet() {
+    local flags=$-
+    { set +ax; } 2>/dev/null
+    _gp_opts="$flags"
+}
+_gp_unquiet() {
+    case $_gp_opts in *a*) set -a ;; esac
+    case $_gp_opts in *x*) set -x ;; esac
+}
+_gp_quiet  # until the end of this file, where it is undone
+export -nf _gp_quiet _gp_unquiet  # defined before `set -a` was off
 _gp_installed=1
 
 # ── multiplexer passthrough ───────────────────────────────────────────────────
@@ -132,21 +146,128 @@ _gp_osc() {
 # The `& 255` is load-bearing on bash 3.2: its printf reads "'<byte>" as a SIGNED
 # char, so 0xC3 comes back as -61 and '%02X' prints %FFFFFFFFFFFFFFC3 (observed on
 # /bin/bash 3.2.57). `printf -v` (bash 3.1+) keeps the walk free of subshells.
+#
+# The result comes back in $REPLY, not on stdout: that saves the fork `$(...)` cost at
+# every prompt, which pays for the one _gp_history_line needs. Safe runs are copied
+# whole, so the cost follows the number of encoded bytes.
 _gp_urlencode() {
     local LC_ALL=C
-    local string="$1" encoded="" byte i code hex
-    for (( i = 0; i < ${#string}; i++ )); do
-        byte="${string:$i:1}"
-        case "$byte" in
-            [a-zA-Z0-9_.~/-]) encoded+="$byte" ;;
-            *)
-                printf -v code '%d' "'$byte"
-                printf -v hex '%%%02X' $(( code & 255 ))
-                encoded+="$hex"
-                ;;
-        esac
+    local rest="$1" run code hex
+    REPLY=""
+    while [[ -n "$rest" ]]; do
+        run="${rest%%[!a-zA-Z0-9_.~/-]*}"
+        REPLY+="$run"
+        rest="${rest:${#run}}"
+        [[ -n "$rest" ]] || break
+        printf -v code '%d' "'$rest"
+        printf -v hex '%%%02X' $(( code & 255 ))
+        REPLY+="$hex"
+        rest="${rest:1}"
     done
-    printf '%s' "$encoded"
+}
+
+# ── command steps ─────────────────────────────────────────────────────────────
+#
+# Any program's output can contain OSC 133, so a C or D on its own proves nothing. The
+# app hands each shell launch a random token; C and D carry it with a per-command
+# number, and only marks with both become entries in the pane's step list.
+# Threat model, and what a program running as you could still see: StepMark.swift.
+#
+# The env variable is removed so children do not inherit it, and a second `source`
+# (when it is already gone) keeps the token and the count from the first.
+if [[ -n "${GOBLIN_PORTAL_STEP_TOKEN:-}" ]]; then
+    unset _gp_step_token  # one inherited from the environment would stay exported
+    _gp_step_token="$GOBLIN_PORTAL_STEP_TOKEN"
+fi
+unset GOBLIN_PORTAL_STEP_TOKEN
+
+# Longest command text sent, in bytes before encoding. Less than zsh's 2048 because bash
+# 3.2 is slower at encoding it, which the user waits for at Return (see _gp_step_cut).
+_gp_step_max=1024
+
+# Put the directory's encoding in _gp_pwd_encoded, redoing it only when $PWD changed.
+_gp_encode_pwd() {
+    [[ "$PWD" == "${_gp_pwd_raw:-}" ]] && return
+    local REPLY
+    _gp_urlencode "$PWD"
+    _gp_pwd_raw="$PWD"
+    _gp_pwd_encoded="$REPLY"
+}
+
+# The newest history entry, number included, in $REPLY. BASH_COMMAND holds only the
+# first simple command of a line, so history is the one place bash 3.2 keeps the whole
+# line. `history` only prints, hence the fork (about 0.75 ms on /bin/bash 3.2).
+_gp_history_line() {
+    REPLY="$(HISTTIMEFORMAT='' builtin history 1 2>/dev/null)"
+}
+
+# Can bash be keeping some lines out of history?
+_gp_history_filtered() {
+    case "${HISTCONTROL:-}" in *ignorespace*|*ignoreboth*) return 0 ;; esac
+    [[ -n "${HISTIGNORE:-}" ]]
+}
+
+# Set $REPLY to the text fields, or to gph=1 when the line was kept out of history.
+# From the DEBUG trap there is no argument: the line is the newest history entry, unless
+# that entry has not changed since the prompt, which means bash did not record this line.
+# (Under ignoreboth a plain repeat looks the same and loses its text too.)
+# From bash-preexec, $1 is ITS reading of the newest history entry, so for a line kept out
+# of history it is the PREVIOUS command. bash-preexec strips ignorespace from HISTCONTROL,
+# and a leading space is always honoured there; with history off, HISTIGNORE set or
+# ignorespace put back, admission cannot be shown and no text is sent.
+_gp_step_text() {
+    local line cut=""
+    if (( $# )); then
+        line="$1"
+        if [[ "$line" == ' '* || ! -o history ]] || _gp_history_filtered; then
+            REPLY=";gph=1"; return
+        fi
+    else
+        [[ -o history ]] || { REPLY=";gph=1"; return; }
+        _gp_history_line
+        line="$REPLY"
+        if _gp_history_filtered && [[ "$line" == "${_gp_history_before-$line}" ]]; then
+            REPLY=";gph=1"; return
+        fi
+        # "  12  cmd": blanks, number, a '*' or blank, a blank, then the line verbatim.
+        line="${line#"${line%%[0-9]*}"}"
+        line="${line#"${line%%[!0-9]*}"}"
+        line="${line:2}"
+    fi
+    [[ -n "$line" ]] || { REPLY=";gph=1"; return; }  # HISTSIZE=0 keeps nothing
+    _gp_step_cut "$line"
+    REPLY=";gpc=${REPLY}${cut}"
+}
+
+# Encode at most _gp_step_max BYTES of $1; sets the caller's `cut` when it shortened it.
+#
+# This runs at Return, and _gp_urlencode's walk took 50 to 90 ms for 2 KB on bash 3.2. So:
+# printable ASCII goes as it is, except '%' and the separator ';', and a group of 8 bytes
+# holding anything else is encoded by ONE printf. Its `%X` of a byte above 127 is sign-
+# extended (see _gp_urlencode), which the substitution undoes, leaving 3 characters a byte.
+# Groups are cut from a 128-byte block because slicing a long string costs its whole length.
+_gp_step_cut() {
+    local LC_ALL=C text="$1" block part hex out="" i j
+    (( ${#text} > _gp_step_max )) && { cut=";gpx=1"; text="${text:0:$_gp_step_max}"; }
+    for (( i = 0; i < ${#text}; i += 128 )); do
+        block="${text:i:128}"
+        case "$block" in
+            *[!\ -\$\&-:\<-\~]*) ;;
+            *) out+="$block"; continue ;;
+        esac
+        for (( j = 0; j < ${#block}; j += 8 )); do
+            part="${block:j:8}"
+            case "$part" in
+                *[!\ -\$\&-:\<-\~]*) ;;
+                *) out+="$part"; continue ;;
+            esac
+            printf -v hex '%%%02X' "'${part:0:1}" "'${part:1:1}" "'${part:2:1}" "'${part:3:1}" \
+                "'${part:4:1}" "'${part:5:1}" "'${part:6:1}" "'${part:7:1}"
+            hex="${hex//%FFFFFFFFFFFFFF/%}"
+            out+="${hex:0:${#part}*3}"  # a short last group leaves `%00`s behind
+        done
+    done
+    REPLY="$out"
 }
 
 # ── prompt side ──────────────────────────────────────────────────────────────
@@ -156,12 +277,15 @@ _gp_urlencode() {
 # and a PS1 that display $? still see the command's status, not ours.
 _gp_precmd() {
     local exit_status=$?
+    _gp_quiet
     if [[ -n "${_gp_cmd_running:-}" ]]; then
-        _gp_osc "133;D;${exit_status}"
+        _gp_osc "133;D;${exit_status}${_gp_step_token:+;gpt=${_gp_step_token};gpn=${_gp_step_seq:-0}}"
         unset _gp_cmd_running
     fi
     _gp_osc "133;A"
-    _gp_osc "7;file://${HOSTNAME}$(_gp_urlencode "$PWD")"
+    _gp_encode_pwd
+    _gp_osc "7;file://${HOSTNAME}${_gp_pwd_encoded}"
+    _gp_unquiet
     return "$exit_status"
 }
 
@@ -170,19 +294,43 @@ _gp_precmd() {
 # PROMPT_COMMAND entry trip the trap and report a command nobody typed — the gate's
 # "foreign PROMPT_COMMAND" case falsifies exactly that.
 _gp_prompt_ready() {
+    # Last, so a `history -n` in PROMPT_COMMAND cannot pass for a typed line. Costs a
+    # fork, so only when bash has been told to leave some lines out.
+    _gp_quiet
+    if [[ -n "${_gp_step_token:-}" ]] && _gp_history_filtered; then
+        local REPLY
+        _gp_history_line
+        _gp_history_before="$REPLY"
+    else
+        unset _gp_history_before
+    fi
     _gp_at_prompt=1
+    _gp_unquiet
 }
 
 # ── command side ─────────────────────────────────────────────────────────────
 
 _gp_preexec() {
-    _gp_osc "133;C"
+    local fields="" REPLY=""
+    _gp_quiet
+    if [[ -n "${_gp_step_token:-}" ]]; then
+        _gp_step_seq=$(( ${_gp_step_seq:-0} + 1 ))
+        _gp_encode_pwd
+        _gp_step_text "$@"
+        # The directory travels in the mark because the app cannot read it in time: for
+        # `cd X` the shell may have moved before the app sees C.
+        fields=";gpt=${_gp_step_token};gpn=${_gp_step_seq};gpd=${_gp_pwd_encoded}${REPLY}"
+    fi
+    _gp_osc "133;C${fields}"
     _gp_cmd_running=1
+    _gp_unquiet
 }
 
 # The DEBUG trap fires before EVERY simple command, so it must recognise the one
 # that matters: the first command of a line the user typed.
 #   - not armed: a later command of the same line, or a PROMPT_COMMAND entry.
+#   - inside a function or subshell: `set -T` and extdebug trace those too, our own
+#     prompt functions included, and a number counted in a subshell is lost with it.
 #   - COMP_LINE set: a completion function running at the prompt.
 #   - BASH_COMMAND inside PROMPT_COMMAND: Return on an empty line runs no command,
 #     so the trap's next firing is the prompt machinery itself (substring match,
@@ -191,6 +339,7 @@ _gp_preexec() {
 # command it guards.
 _gp_debug_trap() {
     [[ -n "${_gp_at_prompt:-}" ]] || return 0
+    (( ${#FUNCNAME[@]} == 1 && BASH_SUBSHELL == 0 )) || return 0
     [[ -z "${COMP_LINE:-}" ]] || return 0
     [[ "${PROMPT_COMMAND[*]}" == *"$BASH_COMMAND"* ]] && return 0
     unset _gp_at_prompt
@@ -215,4 +364,8 @@ else
     if [[ -z "$(trap -p DEBUG)" ]]; then
         trap '_gp_debug_trap' DEBUG
     fi
+    # An rc file running under `set -a` exported PROMPT_COMMAND. Our functions are not
+    # exported, so a child bash would report them missing at every prompt.
+    case $_gp_opts in *a*) export -n PROMPT_COMMAND ;; esac
 fi
+_gp_unquiet

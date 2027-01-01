@@ -12,6 +12,9 @@
 #            Goblin Portal's parser keys on the first byte, so those parse as-is).
 #            We emit our own ONLY when that feature is off or unknown (fish 3.x),
 #            because two D's per command would report every command twice.
+#   Command steps — fish's native marks carry no token, so they can never become a
+#            step. When fish marks prompts itself we send a separate pair, `133;GC` and
+#            `133;GD`, which the status-dot parser ignores; otherwise our C/D carry it.
 #
 # How to install — add to ~/.config/fish/config.fish:
 #
@@ -33,7 +36,8 @@
 # Detection: $ZELLIJ env var is set by zellij since v0.5.1 (2021-04-23).
 
 if test "$TERM_PROGRAM" = GoblinPortal; and status is-interactive; and not set -q _gp_installed
-    set -g _gp_installed 1
+    # -u everywhere: a variable inherited from an exporting parent would stay exported.
+    set -gu _gp_installed 1
 
     # ── multiplexer passthrough ───────────────────────────────────────────────
     #
@@ -51,16 +55,16 @@ if test "$TERM_PROGRAM" = GoblinPortal; and status is-interactive; and not set -
     # Limitation: screen's DCS passthrough is best-effort. Some older screen
     # builds (pre-4.x) silently drop unrecognised DCS sequences. No .screenrc
     # setting is required for basic DCS forwarding in screen 4.6+.
-    set -g _gp_in_screen 0
+    set -gu _gp_in_screen 0
     if set -q STY; or string match -q 'screen*' -- $TERM
-        set -g _gp_in_screen 1
+        set -gu _gp_in_screen 1
     end
 
     # `status test-feature` returns 0 = on, 1 = off, 2 = no such feature (fish < 4.0).
     # Anything but "on" means fish will not mark prompts, so we do.
-    set -g _gp_emit_133 0
+    set -gu _gp_emit_133 0
     if not status test-feature mark-prompt 2>/dev/null
-        set -g _gp_emit_133 1
+        set -gu _gp_emit_133 1
     end
 
 
@@ -82,11 +86,11 @@ if test "$TERM_PROGRAM" = GoblinPortal; and status is-interactive; and not set -
     # TmuxDirectory.swift remains the attribution-correct backstop; passthrough is
     # an instant supplement, not a replacement.
 
-    set -g _gp_tmux_passthrough 0
+    set -gu _gp_tmux_passthrough 0
     if set -q TMUX
         set -l _gp_pt (tmux show -gqv allow-passthrough 2>/dev/null)
         if test "$_gp_pt" = on -o "$_gp_pt" = all
-            set -g _gp_tmux_passthrough 1
+            set -gu _gp_tmux_passthrough 1
         end
     end
 
@@ -117,18 +121,99 @@ if test "$TERM_PROGRAM" = GoblinPortal; and status is-interactive; and not set -
         _gp_osc "7;file://$hostname"(string escape --style=url -- $PWD)
     end
 
+    # ── command steps ─────────────────────────────────────────────────────────
+    # A random token per shell launch, taken out of the environment so children do not
+    # inherit it. Why, and what it does not protect against: StepMark.swift.
+    # fish_trace is off meanwhile: config.fish may have turned it on, and it prints values.
+    if set -q GOBLIN_PORTAL_STEP_TOKEN
+        set -l fish_trace
+        set -gu _gp_step_token $GOBLIN_PORTAL_STEP_TOKEN
+        set -e GOBLIN_PORTAL_STEP_TOKEN
+    end
+    set -gu _gp_step_seq 0
+
+    # Print the step fields for the command line in $argv[1]. A line fish keeps out of
+    # its history (leading space, private mode, fish_should_add_to_history) is reported
+    # without its text.
+    function _gp_step_fields
+        set -l out ";gpt=$_gp_step_token;gpn=$_gp_step_seq;gpd="(string escape --style=url -- $PWD)
+        if string match -q ' *' -- $argv[1]; or set -q fish_private_mode
+            or begin
+                functions -q fish_should_add_to_history
+                and not fish_should_add_to_history $argv[1] >/dev/null
+            end
+            echo "$out;gph=1"
+            return
+        end
+        set -l text (string sub -l 2048 -- $argv[1] | string collect)
+        set out "$out;gpc="(string escape --style=url -- $text)
+        if test (string length -- $argv[1]) -gt 2048
+            set out "$out;gpx=1"
+        end
+        echo $out
+    end
+
+    # fish leaves $status ALONE when a job is stopped (Control-Z) or brought back with fg,
+    # so the code at postexec may belong to an earlier command. `_gp_step_code` prints
+    # $argv[1], or nothing when it cannot be trusted: the line uses fg, or the set of
+    # stopped jobs changed while it ran. Not caught: a function that calls fg on a job that
+    # was running in the background, or on one that is then stopped again.
+    function _gp_stopped_jobs
+        # "not running", so an unfamiliar word for the state costs a code, not the truth.
+        jobs | string match -rv '\trunning\t' | string replace -rf '^\d+\t(\d+)\t.*' '$1'
+    end
+    function _gp_step_begin
+        set -gu _gp_step_seq (math $_gp_step_seq + 1)
+        set -gu _gp_step_stopped (_gp_stopped_jobs)
+        set -gu _gp_step_unsure
+        string match -qr '(^|[^\w./-])fg($|[^\w./-])' -- $argv[1]; and set -gu _gp_step_unsure 1
+    end
+    function _gp_step_code
+        set -l stopped (_gp_stopped_jobs)
+        test "$stopped" = "$_gp_step_stopped" -a -z "$_gp_step_unsure"; and echo $argv[1]
+        or echo
+    end
+
+    if test $_gp_emit_133 = 0; and set -q _gp_step_token
+        function _gp_step_preexec --on-event fish_preexec
+            set -l fish_trace  # `all` traces event handlers too, token included
+            _gp_step_begin $argv[1]
+            _gp_osc "133;GC"(_gp_step_fields $argv[1])
+            set -gu _gp_step_running 1
+        end
+        function _gp_step_postexec --on-event fish_postexec
+            set -l exit_status $status
+            set -l fish_trace
+            if set -q _gp_step_running
+                _gp_osc "133;GD;"(_gp_step_code $exit_status)";gpt=$_gp_step_token;gpn=$_gp_step_seq"
+                set -e _gp_step_running
+            end
+        end
+    end
+
     if test $_gp_emit_133 = 1
         function _gp_preexec --on-event fish_preexec
-            _gp_osc '133;C'
-            set -g _gp_cmd_running 1
+            set -l fish_trace
+            if set -q _gp_step_token
+                _gp_step_begin $argv[1]
+                _gp_osc "133;C"(_gp_step_fields $argv[1])
+            else
+                _gp_osc '133;C'
+            end
+            set -gu _gp_cmd_running 1
         end
 
         # $status here is the command's; capture it before anything can change it.
         # The guard mirrors zsh's: a postexec with no preexec reports nothing.
         function _gp_postexec --on-event fish_postexec
             set -l exit_status $status
+            set -l fish_trace
             if set -q _gp_cmd_running
-                _gp_osc "133;D;$exit_status"
+                if set -q _gp_step_token
+                    _gp_osc "133;D;"(_gp_step_code $exit_status)";gpt=$_gp_step_token;gpn=$_gp_step_seq"
+                else
+                    _gp_osc "133;D;$exit_status"
+                end
                 set -e _gp_cmd_running
             end
         end

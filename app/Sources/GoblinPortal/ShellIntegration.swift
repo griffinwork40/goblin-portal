@@ -61,6 +61,11 @@ enum ShellIntegration {
         /// while a command is in flight. Optional — nil means no start notification.
         var onCommandStarted: (() -> Void)?
 
+        /// Called with every raw payload, before the state machine below sees it. Command
+        /// steps read their token-carrying marks here (`StepMark.swift`); the tab-dot
+        /// machine ignores the extra fields, and ignores fish's `GC`/`GD` marks entirely.
+        var onPayload: ((ArraySlice<UInt8>) -> Void)?
+
         init(callback: @escaping (Int?, UInt64) -> Void) {
             self.callback = callback
         }
@@ -102,6 +107,7 @@ enum ShellIntegration {
     /// directly — the same visibility `ShellDirectory.singleQuoted` uses for its gate.
     static func handle(data: ArraySlice<UInt8>, state: State) {
         guard let first = data.first else { return }
+        state.onPayload?(data)
 
         switch first {
         case UInt8(ascii: "A"):
