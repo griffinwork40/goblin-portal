@@ -169,9 +169,7 @@ for (label, palette) in allPalettes {
 // classic-repaired fg #8A8A8A on #000000 = Lc 39.6 undimmed; at opacity 0.7 → Lc 20.8.
 // If APCA.lc(composited(0.7)) >= 45, the threshold is too loose and the other cases
 // are meaningless.
-// Falsification uses the OLD classic-repaired foreground (#8A8A8A, Lc 39.6) to confirm the
-// threshold would reject it. The new foreground (#9D9D9D) is Lc 49.3 and will dim, so we
-// keep this falsification against the OLD value — it proves the floor is not vacuously loose.
+// #8A8A8A is the pre-2027-01-01 body colour, kept as the known-bad input.
 if let bg = RGB(hex: "#000000"), let fg = RGB(hex: "#8A8A8A") {
     let lc07 = compositedLc(fg: fg, bg: bg, opacity: 0.7)
     expect(lc07 < PaneDimming.dimFloor,
@@ -188,25 +186,17 @@ if let bg = RGB(hex: "#000000"), let fg = RGB(hex: "#8A8A8A") {
            "got \(f2(effOld)) — Lc 39.6 is below the floor; no dimming amount can help")
 }
 
-// Classic-repaired: after the 2027-01-01 contrast repair, fg is #9D9D9D (Lc 49.3) which is
-// ABOVE the floor, so effectiveOpacity no longer returns 1.0. The palette now actually dims
-// (min safe opacity ~0.95). The old falsification below still proves the floor rejects the
-// OLD values (#8A8A8A, Lc 39.6); separately, confirm the new fg does NOT return 1.0.
-if let bg = RGB(hex: "#000000"), let fg = RGB(hex: "#9D9D9D") {
-    var wNew: [String] = []
-    let effNew = PaneDimming.effectiveOpacity(
-        background: "#000000", foreground: "#9D9D9D",
-        userOpacity: nil, warnings: &wNew)
-    // After the repair, classic-repaired's fg is above Lc 45, so the palette dims (not 1.0).
-    expect(effNew < 1.0,
-           "classic-repaired after repair: dims (not pinned 1.0)",
-           "got \(effNew) — expected < 1.0 because #9D9D9D is Lc 49.3, above the floor")
-    // Composited Lc must still meet the floor at the returned opacity.
-    let compositedLcNew = compositedLc(fg: fg, bg: bg, opacity: effNew)
-    expect(compositedLcNew >= PaneDimming.dimFloor,
-           "classic-repaired after repair: composited Lc clears floor",
-           "Lc \(f1(compositedLcNew)) < floor \(Int(PaneDimming.dimFloor)) at opacity \(f2(effNew))")
-    _ = wNew
+// The shipped default sits just above the floor: it must still clear it at whatever opacity
+// the policy picks, and that opacity must not wander down from "practically undimmed".
+if let bg = RGB(hex: ThemePalette.classicRepaired.background),
+   let fg = RGB(hex: ThemePalette.classicRepaired.foreground) {
+    var w: [String] = []
+    let eff = PaneDimming.effectiveOpacity(
+        background: ThemePalette.classicRepaired.background,
+        foreground: ThemePalette.classicRepaired.foreground, userOpacity: nil, warnings: &w)
+    let lc = compositedLc(fg: fg, bg: bg, opacity: eff)
+    expect(eff >= 0.95 && lc >= PaneDimming.dimFloor, "classic-repaired barely dims",
+           "opacity \(f2(eff)) gives Lc \(f1(lc))")
 }
 
 // Also: umber at 0.7 must NOT clear 45 at 0.65, confirming that umber needs a tighter cap.

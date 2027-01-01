@@ -53,6 +53,7 @@ for p in ThemePalette.all {
 // counters stay owned here.
 checkPresetRegistry(expect)
 checkClassicRepaired(expect)
+checkDefaultPalette(shippedDefault, expect)
 
 // --------------------------------------------- 3. WCAG luminance against the definition
 // Values computed from the WCAG 2.1 definition, not from this implementation.

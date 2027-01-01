@@ -26,16 +26,11 @@
 //
 //  DEFECT CONFIRMED (measured, not inferred)
 //
-//  After the 2027-01-01 contrast repair, the default palette (classic-repaired) has
-//  foreground `#9D9D9D` on `#000000` — APCA Lc 49.3, WCAG 7.74:1. This is now ABOVE
-//  the Lc 45 floor, so effectiveOpacity no longer returns 1.0 for this palette; it
-//  returns ~0.95 (the binary-search minimum that keeps composited Lc ≥ 45).
-//
-//  The old foreground was `#8A8A8A` (Lc 39.6). At flat 0.7 dimming that produced
-//  composited Lc 20.8 — far below the Lc 45 floor. The check-pane-dim-harness.swift
-//  falsification still asserts the OLD value fails at 0.7, confirming the floor is real.
-//  The same issue affected umber at 0.7 (Lc 51.4, only 6.4 Lc above the floor), and
-//  both afk-dark and tokyo-night sat exactly at the boundary.
+//  The flat 0.7 this replaced dropped the then-default body text (`#8A8A8A` on black, Lc
+//  39.6 undimmed) to Lc 20.8, far below the floor. Umber at 0.7 is Lc 51.4; afk-dark and
+//  tokyo-night sit at the boundary. Since 2027-01-01 the default palette's body is `#979797`
+//  (Lc 46.2), a hair above the floor, so it dims to 0.99: in practice not at all. The accent
+//  border (`SpaceViewController+FocusCue.swift`) and hollow cursor are its focus cues.
 //
 //  THE RULE — two cases based on whether the user set the key
 //
@@ -48,7 +43,7 @@
 //        needs 0.71 to clear Lc 45; returning 0.70 gives Lc 44.5 (violates the floor).
 //        Legibility takes precedence over the dimming aesthetic.
 //
-//  (B) UNDIMMED ALREADY BELOW FLOOR (classic-repaired PINNED case): return 1.0 (no
+//  (B) UNDIMMED ALREADY BELOW FLOOR (no shipped palette today): return 1.0 (no
 //      dimming). The floor cannot be met; applying any opacity would only worsen it.
 //      The ratio approach (floor = undimmed_Lc * k) was considered and rejected: it
 //      endorses dimming an already-broken palette while measuring it against a softer
@@ -81,7 +76,7 @@ enum PaneDimming {
     ///
     /// - Parameters:
     ///   - background:   The palette's background hex string, e.g. `"#000000"`.
-    ///   - foreground:   The palette's body-text foreground hex, e.g. `"#8A8A8A"`.
+    ///   - foreground:   The palette's body-text foreground hex, e.g. `"#979797"`.
     ///   - userOpacity:  The value the user wrote in `config.json`, or `nil` if absent.
     ///   - warnings:     Mutated in-place when the user's explicit value would produce
     ///                   composited body text below APCA Lc 45.
@@ -118,10 +113,9 @@ enum PaneDimming {
             return explicit
         }
 
-        // Case (B): undimmed foreground already below the floor. After the 2027-01-01
-        // repair classic-repaired is no longer in this case (fg #9D9D9D = Lc 49.3 > 45).
-        // The case still exists for hypothetical custom palettes with very dim text.
-        // No dimming amount can help — return 1.0 so the window is at least not worse.
+        // Case (B): undimmed foreground already below the floor. No shipped palette is here
+        // (classic-repaired was until 2027-01-01), but a user's own colours can be. No
+        // dimming amount can help, so return 1.0 and at least do not make it worse.
         if undimmedLc < dimFloor {
             return 1.0
         }

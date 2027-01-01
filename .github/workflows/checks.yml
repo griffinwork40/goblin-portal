@@ -133,6 +133,7 @@ jobs:
             check-session-stage.sh \
             check-theme-contrast.sh \
             check-light-theme.sh \
+            check-tab-marks.sh \
             check-focus-border.sh \
             check-afk-loc.sh \
             check-shell-exit.sh \

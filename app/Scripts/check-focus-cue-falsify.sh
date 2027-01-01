@@ -107,7 +107,7 @@ open(sys.argv[1], 'w').write(patched)
 PY
 
 # Verify the observer assignment is gone from the clone.
-if grep -q '= NotificationCenter.default.addObserver(' "$CLONE_FOCUSCUE"; then
+if grep -q 'systemColorObserver = DisplayObservers(' "$CLONE_FOCUSCUE"; then
   echo "error: mutation did not remove the observer from clone — K4-CONTROL is invalid." >&2
   exit 2
 fi
@@ -115,7 +115,7 @@ say "  mutant: subscribeToSystemColorChanges() body emptied in clone"
 
 # Verify shipped source is untouched.
 SHIPPED_FOCUSCUE="$ROOT/Sources/GoblinPortal/SpaceViewController+FocusCue.swift"
-if ! grep -q '= NotificationCenter.default.addObserver(' "$SHIPPED_FOCUSCUE"; then
+if ! grep -q 'systemColorObserver = DisplayObservers(' "$SHIPPED_FOCUSCUE"; then
   echo "error: shipped +FocusCue.swift was modified — falsification convention violated." >&2
   exit 2
 fi
@@ -154,8 +154,8 @@ k4m_out="$(SKIP_PART_A=1 \
 say "  mutant run (Part A disabled — Part B alone must fail):"
 say "$k4m_out" | sed 's/^/    /'
 
-if [[ $k4m_status -ne 0 ]]; then
-  say "  ok   K4-CONTROL: mutant (no observer) failed K4 Part B — gate is not blind"
+if [[ $k4m_status -eq 1 ]] && grep -q 'FAIL K4-B' <<<"$k4m_out" && grep -q 'FAIL K4-C' <<<"$k4m_out"; then
+  say "  ok   K4-CONTROL: mutant (no observers) failed K4-B and K4-C — gate is not blind"
 else
   say "  FAIL K4-CONTROL: mutant passed K4 when it should have failed — gate is blind"
   exit 1

@@ -137,7 +137,7 @@ enum SyntaxPalette {
     /// So: use ANSI 8 when it is legible, and otherwise fall back to the foreground drawn at
     /// `commentAlpha`, which de-emphasises without going invisible. Across the five shipped
     /// palettes the clamp fires for three: Tokyo Night lands at Lc 46.3, AFK Dark at 47.4, and
-    /// Classic Repaired at its pinned Lc 21.9 gap; Umber (51.5) and AFK Light (81.8) take the raw
+    /// Classic Repaired at its pinned Lc 25.9 gap; Umber (51.5) and AFK Light (81.8) take the raw
     /// path. Comments stay 17.7…35.5 Lc below body text, so they still read as secondary.
     ///
     /// This is a *clamp*, and clamps hide things, so note exactly what it does not do: it

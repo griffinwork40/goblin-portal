@@ -318,12 +318,11 @@ struct AppConfig {
             terminalPadding: (x: 4, y: 4),
             // Derived from the default palette rather than hardcoded. `PaneDimming.swift`
             // explains the full argument: `NSView.alphaValue` composites the pane layer
-            // over the terminal background, so a flat 0.7 drops classic-repaired's
-            // fg #8A8A8A from Lc 39.6 to Lc 20.8 — far below the app's own Lc 45 floor.
-            // `effectiveOpacity` returns 1.0 (no dimming) for classic-repaired's pinned
-            // case, and the largest opacity ≤ 0.7 that still clears Lc 45 for all other
-            // palettes. Users who want a different value can set `unfocusedPaneOpacity`
-            // in config.json; their choice is honoured with a warning if it breaks the floor.
+            // over the terminal background, so a flat 0.7 takes body text below the app's own
+            // Lc 45 floor in some palettes. `effectiveOpacity` returns 0.7 when that
+            // clears it, otherwise the smallest opacity that does: 0.99 for classic-repaired,
+            // whose body text sits just above the floor. Users who want a different value can
+            // set `unfocusedPaneOpacity` in config.json; their choice is honoured with a warning if it breaks the floor.
             unfocusedPaneOpacity: {
                 var w: [String] = []
                 return PaneDimming.effectiveOpacity(

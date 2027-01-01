@@ -34,7 +34,7 @@ Source: `SpaceViewController+FocusCue.swift`
       no border on the other two/three panes.
 
 - [ ] **J. Classic-repaired specific** — under the default theme, where dimming is
-      suppressed (opacity == 1.0), the border is the sole split-focus cue alongside the
+      imperceptible (opacity 0.99), the border is the sole split-focus cue alongside the
       hollow unfocused cursor. Confirm both are perceptible.
 
 - [x] **K. Border tracks resize** — with a split tab open, drag the window larger and
@@ -48,7 +48,8 @@ Source: `SpaceViewController+FocusCue.swift`
 ## Notes
 
 - Colour source: `config.effectiveAccent` (theme cursor colour, or `.controlAccentColor`
-  as fallback). At 0.55 alpha it should be a soft tint, not a neon ring.
+  as fallback). `FocusBorderPolicy` picks the alpha (0.55 by
+  default, more when 3:1 needs it or Increase Contrast is on); it should be a soft tint, not a neon ring.
 - Layer name: `"goblin.focusBorder"` (inspectable with Xcode view debugger).
 - No automated gate was added for this concern — rendering cannot be verified headlessly.
   If a gate becomes feasible (e.g. offscreen screenshot diff), move these items there and
