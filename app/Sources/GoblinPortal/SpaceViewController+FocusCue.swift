@@ -4,13 +4,13 @@
 //
 //  WHY THIS EXISTS
 //
-//  Under the default theme (classic-repaired), `PaneDimming.effectiveOpacity` returns
-//  1.0 because the undimmed body text (#8A8A8A on #000000, Lc 39.6) is already below
-//  the Lc 45 floor — any opacity < 1.0 would only worsen contrast. The hollow
-//  unfocused cursor that SwiftTerm draws is then the sole split-focus cue, which is
-//  subtle enough to be missed. This file supplies a second cue that never touches text
+//  Under the default theme (classic-repaired) unfocused panes are practically not dimmed:
+//  body text sits just above the Lc 45 floor, so `PaneDimming.effectiveOpacity` returns
+//  0.99. SwiftTerm's hollow unfocused cursor would then be the sole split-focus cue, which
+//  is subtle enough to be missed. This file supplies a second cue that never touches text
 //  contrast: a 1pt border layer on the focused pane's TerminalClipView, coloured from
-//  `config.effectiveAccent` (the cursor/accent colour) at 0.55 alpha.
+//  `config.effectiveAccent` at the alpha `FocusBorderPolicy.effectiveAlpha` picks to reach
+//  3:1 (4.5:1 under Increase Contrast) against the theme background.
 //
 //  DESIGN CHOICE — always show when split, not only when dimming is ineffective
 //
@@ -58,12 +58,13 @@
 //  `subscribeToSystemColorChanges()` catches `NSColor.systemColorsDidChangeNotification`
 //  and re-runs `updateSplitDimming` so the border colour updates immediately.
 //
+//  Increase Contrast changes the border's alpha, and NSWorkspace announces that on its OWN
+//  notification centre, so the same subscription observes
+//  `accessibilityDisplayOptionsDidChangeNotification` there too.
+//
 //  `SpaceViewController.viewDidLoad()` calls `subscribeToSystemColorChanges()` once.
-//  The `NotificationCenter` token is held in `systemColorObserver` and removed in
-//  `unsubscribeFromSystemColorChanges()`, called from the `deinit`-equivalent
-//  `tearDownAllDocuments()` path via `SpaceDocument` lifecycle — or automatically when
-//  the token is released because `NotificationCenter.default.addObserver(forName:…)`
-//  returns an opaque object whose dealloc removes the observation.
+//  `systemColorObserver` holds a `DisplayObservers`, which removes both observations when
+//  it is released: by `unsubscribeFromSystemColorChanges()` or with the controller.
 //
 //  WHAT IS NOT VERIFIED
 //
@@ -84,51 +85,41 @@ extension SpaceViewController {
     /// System Settings accent-colour change is reflected in the focus border immediately,
     /// without requiring a `⌘R` config reload.
     ///
-    /// Only matters when `effectiveAccent` resolves to `NSColor.controlAccentColor` —
+    /// The colour half only matters when `effectiveAccent` resolves to `NSColor.controlAccentColor` —
     /// i.e. when `"preset": "classic"` is active or the theme has no cursor colour.
     /// Under a real theme the colour is a fixed hex value and the notification fires
     /// harmlessly (re-running `updateSplitDimming` is cheap and idempotent).
     ///
-    /// Called once from `viewDidLoad()`. The returned token is stored in
-    /// `systemColorObserver`; releasing it (or calling `unsubscribeFromSystemColorChanges()`)
-    /// removes the observation — no dangling reference.
+    /// Called once from `viewDidLoad()`.
     func subscribeToSystemColorChanges() {
-        systemColorObserver = NotificationCenter.default.addObserver(
-            forName: NSColor.systemColorsDidChangeNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            guard let self else { return }
-            // Re-resolve the accent colour and repaint the focus border.
-            // `activeDocument` is nil when no split is open, and `updateSplitDimming`
-            // is a no-op when there is no split entry, so this is safe to call
-            // unconditionally.
-            //
-            // `MainActor.assumeIsolated` is safe here because `queue: .main` (above)
-            // guarantees this closure is always delivered on the main thread —
-            // the same guarantee `AppearanceObserver.swift:70-76` relies on for its
-            // NSApp KVO callback. We do not use `DispatchQueue.main.async` because
-            // `assumeIsolated` applies the accent colour synchronously in the same
-            // run-loop iteration, preventing a frame where the old colour is still
-            // painted after the system notification has fired.
+        // Re-resolve the accent and repaint the focus border. A no-op without a split.
+        //
+        // `MainActor.assumeIsolated` is safe because `queue: .main` (below) guarantees the
+        // closure arrives on the main thread — the same guarantee `AppearanceObserver.swift`
+        // relies on for its NSApp KVO callback. Not `DispatchQueue.main.async`, which would
+        // leave a frame where the old colour is still painted.
+        let repaint: @Sendable (Notification) -> Void = { [weak self] _ in
             MainActor.assumeIsolated {
-                if let active = self.activeDocument {
-                    self.updateSplitDimming(for: active)
-                }
+                guard let self, let active = self.activeDocument else { return }
+                self.updateSplitDimming(for: active)
             }
         }
+        let workspace = NSWorkspace.shared.notificationCenter
+        systemColorObserver = DisplayObservers([
+            (.default, NotificationCenter.default.addObserver(
+                forName: NSColor.systemColorsDidChangeNotification,
+                object: nil, queue: .main, using: repaint)),
+            (workspace, workspace.addObserver(
+                forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
+                object: nil, queue: .main, using: repaint)),
+        ])
     }
 
     /// Remove the system-colour observer. Called when the Space is torn down.
     ///
-    /// Defensive — the token's own dealloc already removes the observation, but
-    /// explicit removal makes the lifecycle clear and guards against a future refactor
-    /// that holds the token somewhere with a longer lifetime.
+    /// Releasing the `DisplayObservers` is what removes both observations.
     func unsubscribeFromSystemColorChanges() {
-        if let token = systemColorObserver {
-            NotificationCenter.default.removeObserver(token)
-            systemColorObserver = nil
-        }
+        systemColorObserver = nil
     }
 
     // MARK: - Focus cue (accent border on the focused pane)
@@ -159,7 +150,12 @@ extension SpaceViewController {
         // colour (like `NSColor.controlAccentColor`) for the current appearance at
         // the moment of call — which is correct now that `subscribeToSystemColorChanges()`
         // re-runs this path whenever the system accent changes mid-session (#249).
-        let borderCGColor = accentColor.withAlphaComponent(0.55).cgColor
+        let policyAlpha = FocusBorderPolicy.effectiveAlpha(
+            accent: config.effectiveAccent.hexString,
+            background: config.effectiveBackground.hexString,
+            increaseContrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        )
+        let borderCGColor = accentColor.withAlphaComponent(policyAlpha).cgColor
 
         for leaf in leaves {
             if leaf.view === focusedView {
@@ -209,4 +205,13 @@ extension SpaceViewController {
             layer.removeFromSuperlayer()
         }
     }
+}
+
+/// Notification observations that end when this object is released. One object rather than a
+/// second stored token because the two live on different notification centres, and
+/// `SpaceViewController.deinit` only knows the default one.
+private final class DisplayObservers: NSObject {
+    private let tokens: [(NotificationCenter, any NSObjectProtocol)]
+    init(_ tokens: [(NotificationCenter, any NSObjectProtocol)]) { self.tokens = tokens }
+    deinit { for (centre, token) in tokens { centre.removeObserver(token) } }
 }

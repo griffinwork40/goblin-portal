@@ -56,7 +56,8 @@ extension DocumentTabStrip {
         return rgb.brightnessComponent < 0.5
     }
 
-    private var railBackground: NSColor {
+    /// Internal: `+Progress.swift` needs the colour a bar on an inactive tab sits on.
+    var railBackground: NSColor {
         let toward: NSColor = contentIsDark ? .white : .black
         // Small fraction on purpose: the rail should read as a shade of the
         // terminal, not as a separate piece of system chrome bolted on top.
@@ -207,14 +208,16 @@ extension DocumentTabStrip {
         // An edited tab shows a dot in that same box until you hover it, at which
         // point the × takes over — Safari's and VS Code's arrangement.
         //
-        // Status joins the SAME box on the SAME rule. Two dots on one tab is a row
+        // Status joins the SAME box on the SAME rule. Two marks on one tab is a row
         // of indicator lights, and at the 56pt floor there is no room for a second
         // reserved slot. When a tab is both edited and asking for attention, status
         // wins the box.
-        let statusDot = item(index).status.dotColour(
-            fallback: contentForeground, isActive: isActive)
-        if let statusDot, hoveredTab != index {
-            drawStatusDot(in: closeRect(rect), colour: statusDot, isActive: isActive)
+        let status = item(index).status
+        if hoveredTab != index, let mark = status.tabMark,
+            let colour = status.dotColour(
+                fallback: contentForeground,
+                backdrop: isActive ? contentBackground : railBackground, isActive: isActive) {
+            drawStatusMark(mark, in: closeRect(rect), colour: colour, isActive: isActive)
         } else if item(index).isEdited && hoveredTab != index {
             drawEditedDot(in: closeRect(rect))
         } else if isActive || hoveredTab == index {

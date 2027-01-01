@@ -68,7 +68,7 @@ enum StarterConfig {
       "// padding-note": "Does NOT apply to the file editor (that uses textContainerInset). Values above 100 are rejected and fall back to the default.",
       "padding": 4,
 
-      "// unfocusedPaneOpacity": "0.0-1.0. Palette-aware by default (PaneDimming.swift): dims to about 0.7 where body text stays at APCA Lc >= 45; does not dim under classic-repaired (body text is already below the floor). An explicit 0.0-1.0 value overrides the default and prints a warning if the result drops body text below Lc 45. Out-of-range values are ignored with a warning.",
+      "// unfocusedPaneOpacity": "0.0-1.0. Palette-aware by default (PaneDimming.swift): dims to about 0.7 where body text stays at APCA Lc >= 45; barely dims (0.99) under classic-repaired, whose body text sits just above that floor. An explicit 0.0-1.0 value overrides the default and prints a warning if the result drops body text below Lc 45. Out-of-range values are ignored with a warning.",
 
       "// fontThicken": "May have no visible effect on current macOS — CGContextSetFontSmoothingStyle is a no-op in both renderers on recent releases. Setting true emits a config warning. Key accepted to keep existing configs valid.",
       "fontThicken": false,

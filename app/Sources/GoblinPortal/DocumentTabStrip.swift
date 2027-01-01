@@ -39,7 +39,7 @@ final class DocumentTabStrip: NSView {
         /// Unsaved changes. Drawn as a dot where the × would go — see `draw`.
         var isEdited: Bool = false
         /// What this document wants the user to know. Drawn in the same box as the
-        /// unsaved dot, with the same hover-reveals-× rule — see `drawStatusDot`.
+        /// unsaved dot, with the same hover-reveals-× rule — see `drawStatusMark`.
         var status: DocumentStatus = .idle
         /// OSC 9;4 progress for this tab (aggregated across splits).
         /// Drawn as a 2pt bar at the bottom of the pill — see `DocumentTabStrip+Progress.swift`.

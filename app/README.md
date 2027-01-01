@@ -446,8 +446,9 @@ Classic's repaired alternative and both former defaults are presets — no hex-p
 "theme": { "preset": "classic-repaired" }
 ```
 
-This keeps Basic's true-black, high-chroma character and quiet `#8A8A8A` body text,
-raises blue from APCA Lc 16.9 to 45.1, and restores distinguishable blue and white
+This keeps Basic's true-black, high-chroma character and quiet grey body text
+(`#979797`, 7.2:1), raises blue from APCA Lc 16.9 to 45.1 and red from 3.8:1 to 4.6:1,
+and restores distinguishable blue and white
 normal/bright pairs. The rest of the chromatic ring is unchanged from SwiftTerm.
 
 

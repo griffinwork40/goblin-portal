@@ -1,7 +1,7 @@
 //
 //  DocumentTabStrip+Affordances.swift
 //  The small affordances inside and beside each tab: the unsaved dot, the status
-//  dot, the close glyph (×), the new-tab button (+), and the overflow chevron.
+//  mark, the close glyph (×), the new-tab button (+), and the overflow chevron.
 //
 //  Extracted from `DocumentTabStrip+Drawing.swift` when the pill-tab rework
 //  pushed the drawing file toward the 350-LOC ceiling. These are self-contained
@@ -25,34 +25,59 @@ extension DocumentTabStrip {
         NSBezierPath(ovalIn: dot).fill()
     }
 
-    /// The status dot: same geometry as the unsaved dot so the two never disagree about
-    /// where that affordance lives, but coloured, and given a soft halo on inactive tabs.
+    /// The status mark: centred in the same box as the unsaved dot so the two never disagree
+    /// about where that affordance lives, but shaped by state (`TabMark.shape`) and given a
+    /// soft halo on inactive tabs.
     ///
     /// The halo is on the INACTIVE tab, not the active one. That is the whole design
     /// argument: you are already looking at the active document, so a marker there is
     /// telling you something you can see — the signal is worth its ink precisely on the
     /// tabs you are not reading. Inactive tabs also draw their title at 0.72 alpha, so
-    /// without the halo a coloured dot on a dim tab is the quietest thing in the strip
-    /// rather than the loudest.
+    /// without the halo a mark on a dim tab is the quietest thing in the strip.
     ///
-    /// Survives PR #5's compression unchanged, and that is a property of `box`, not
-    /// luck: both the dot and the halo are measured from `closeRect`, whose 15pt side
-    /// is fixed furniture that `minTabWidth`'s derivation reserves in full at the 56pt
-    /// floor — the title is what gets elided there, never this box. So the 7pt dot
-    /// inside a 12pt halo reads identically on a 56pt tab and a 210pt one; the tab
-    /// around it is narrower, which if anything raises the marker's share of the ink.
-    func drawStatusDot(in box: NSRect, colour: NSColor, isActive: Bool) {
+    /// Everything is measured from `box` (`closeRect`), whose 15pt side `minTabWidth`
+    /// reserves in full at the 56pt floor, so a mark reads identically on a 56pt tab and a
+    /// 210pt one. No shape reaches past the 12pt halo, so the hit area is untouched.
+    func drawStatusMark(_ mark: TabMark, in box: NSRect, colour: NSColor, isActive: Bool) {
         if !isActive {
-            colour.withAlphaComponent(0.22).setFill()
+            colour.withAlphaComponent(TabMarkContrast.haloAlpha).setFill()
             NSBezierPath(ovalIn: box.insetBy(dx: 1.5, dy: 1.5)).fill()
         }
-        let side: CGFloat = 7
-        let dot = NSRect(
-            x: box.midX - side / 2, y: box.midY - side / 2, width: side, height: side)
-        // Full opacity on both, unlike the title. A status the eye has to hunt for is a
-        // status that does not work.
-        colour.setFill()
-        NSBezierPath(ovalIn: dot).fill()
+        func at(_ x: CGFloat, _ y: CGFloat) -> NSPoint { NSPoint(x: box.midX + x, y: box.midY + y) }
+        func rect(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> NSRect {
+            NSRect(origin: at(x, y), size: NSSize(width: w, height: h))
+        }
+        // Full opacity, unlike the title: a status the eye has to hunt for does not work.
+        colour.set()
+        let path = NSBezierPath()
+        switch mark.shape {
+        case .ring:
+            path.appendOval(in: rect(-4, -4, 8, 8))
+            path.lineWidth = 1.8
+            path.stroke()
+        case .check:
+            path.move(to: at(-4, -0.3))
+            path.line(to: at(-1.4, -3))
+            path.line(to: at(4, 3.2))
+            path.lineWidth = 2
+            path.lineCapStyle = .round
+            path.lineJoinStyle = .round
+            path.stroke()
+        case .triangle:
+            path.move(to: at(0, 5))
+            path.line(to: at(-5, -4))
+            path.line(to: at(5, -4))
+            path.close()
+            path.fill()
+        case .exclamationDisc:
+            // Even-odd, so the exclamation mark is a hole that shows the tab behind it and
+            // needs no second colour with a contrast of its own.
+            path.appendOval(in: rect(-5.5, -5.5, 11, 11))
+            path.appendRect(rect(-0.9, -0.8, 1.8, 4.3))
+            path.appendRect(rect(-0.9, -3.8, 1.8, 1.8))
+            path.windingRule = .evenOdd
+            path.fill()
+        }
     }
 
     func drawCloseGlyph(in box: NSRect, emphasised: Bool) {

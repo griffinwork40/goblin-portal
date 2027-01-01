@@ -66,21 +66,21 @@ func checkSyntaxRoles(_ expect: (Bool, String, String) -> Void) {
             let lc = APCA.lc(text: c, background: pbg)
             // classic-repaired's comment is a documented, PINNED exception to the universal floor
             // below — found by reconciling this file with #32, not by either PR alone. Its
-            // foreground (#8A8A8A) is a deliberate "quiet body text" choice: Lc 39.6 against black,
-            // itself below 45. `SyntaxPalette.commentColour`'s fallback composites TOWARD that same
+            // foreground (#979797) is a deliberate "quiet body text" choice: Lc 46.2 against black,
+            // barely above 45. `SyntaxPalette.commentColour`'s fallback composites TOWARD that same
             // foreground, so no alpha or ANSI-8 choice can lift the comment past 45 without also
             // lifting body Lc past 60 (45 + the 15-Lc "reads as secondary" gap asserted just below)
             // — verified exhaustively, not assumed: sweeping the fallback alpha from 0.72 to 1.0
-            // (i.e. using raw foreground outright) tops out at Lc 39.6, and raw ANSI 8 measures only
+            // (i.e. using raw foreground outright) tops out at Lc 46.2, with no gap left to body text, and raw ANSI 8 measures only
             // 36.0. Repairing this means repainting the palette's core brightness, which is a taste
             // call for whoever owns its character, not one a merge should make unasked — so it is
             // PINNED at its measured value instead of silently loosened or floored: the regression
-            // to watch for is the comment going DARKER than today's ~21.9, not it being under 45,
+            // to watch for is the comment going DARKER than today's ~25.9, not it being under 45,
             // which it always has been.
             if p.name == "classic-repaired" && role == .comment {
-                expect(lc >= 20, "\(p.name) syntax \(role.rawValue) (known gap, pinned — see comment)",
+                expect(lc >= 24, "\(p.name) syntax \(role.rawValue) (known gap, pinned — see comment)",
                        "\(c.hex) is APCA Lc \(String(format: "%.1f", lc)) — expected to stay near the "
-                       + "measured ~21.9; below 20 would be a NEW regression on top of the known gap")
+                       + "measured ~25.9; below 24 would be a NEW regression on top of the known gap")
                 continue
             }
             // Nord's keyword slot (ANSI 4, nord9 #81A1C1) measures Lc 43.6 on nord0 (#2E3440) —

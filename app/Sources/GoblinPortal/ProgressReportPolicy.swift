@@ -40,7 +40,7 @@
 //   by state.  Lives below the 2pt accent line — the accent line marks "active tab"
 //   horizontally; the progress bar fills a 2pt band proportionally.  Hidden when
 //   .none, full-width for indeterminate (animated by the drawing layer with a CA
-//   shimmer), full-width red for error, proportional yellow for paused.
+//   shimmer), dashed red for error, dotted yellow for paused.
 //   On the inactive tab the bar is drawn at 0.7 opacity so it reads against the
 //   dimmed rail without demanding the eye.  The bar shares the bottom 2pt strip with
 //   the accent line on the ACTIVE tab — accent line is the background, bar is drawn

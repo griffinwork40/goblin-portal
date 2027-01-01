@@ -165,9 +165,8 @@ if !skipPartA {
 //   notification → shipped observer → updateSplitDimming → updateFocusCue → addFocusBorder
 //
 // Sentinel: an arbitrary CGColor (opaque red) that is visibly wrong and guaranteed
-// different from any accent colour the code computes (accent is always at 0.55 alpha,
-// so CGColor(red:1,green:0,blue:0,alpha:1.0) cannot be the result of the production
-// path). Set directly on the CALayer to bypass updateSplitDimming — the sentinel is
+// different from the default theme's accent, so it cannot be the result of the
+// production path. Set directly on the CALayer to bypass updateSplitDimming — the sentinel is
 // what makes the case meaningful (see SENTINEL VALIDITY in the header above).
 // ---------------------------------------------------------------------------
 MainActor.assumeIsolated {
@@ -211,42 +210,36 @@ MainActor.assumeIsolated {
         exit(2)
     }
 
-    // Paint a sentinel colour directly on the border layer, bypassing updateSplitDimming.
-    // This is the step that makes K4 meaningful: without it, the assertion would pass
-    // trivially even if the notification handler never fired.
+    // Each notification in turn: paint a sentinel directly on the border layer, bypassing
+    // updateSplitDimming, then post. Only the SHIPPED observers can repair it; without the
+    // sentinel the assertion would pass even if no handler ever ran. K4-C posts in-process
+    // on NSWorkspace's own centre and does not touch the real accessibility setting, so it
+    // proves the repaint, not the value AppKit reports after a real change.
     let sentinel = CGColor(red: 1.0, green: 0.0, blue: 0.0, alpha: 1.0)  // opaque red
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    clipView.layer?.sublayers?
-        .first(where: { $0.name == TerminalClipView.focusBorderLayerName })?
-        .borderColor = sentinel
-    CATransaction.commit()
-
-    guard borderColor(on: clipView) == sentinel else {
-        print("error: sentinel colour did not apply — setup failed")
-        exit(2)
-    }
-
-    // Post the notification. The SHIPPED observer (installed by subscribeToSystemColorChanges
-    // in viewDidLoad) must call updateSplitDimming → updateFocusCue → addFocusBorder,
-    // replacing the sentinel with the computed accent colour (effectiveAccent at 0.55 alpha).
-    // No test observer is registered; nothing else can repair the sentinel.
-    NotificationCenter.default.post(
-        name: NSColor.systemColorsDidChangeNotification, object: nil)
-    pump(0.3, until: { borderColor(on: clipView) != sentinel })
-
-    let afterColor = borderColor(on: clipView)
-    if afterColor != nil && afterColor != sentinel {
-        ok("K4-B RUNTIME: posting systemColorsDidChangeNotification caused the SHIPPED" +
-           " observer to call updateSplitDimming → border sentinel was replaced by" +
-           " the computed accent colour — end-to-end path confirmed")
-    } else if afterColor == sentinel {
-        fail("K4-B RUNTIME: border colour is still the sentinel after notification post" +
-             " — the shipped observer did not call updateSplitDimming (or it was not" +
-             " registered by subscribeToSystemColorChanges)")
-    } else {
-        fail("K4-B RUNTIME: border layer disappeared after notification post" +
-             " — updateFocusCue ran but removed the layer instead of updating it")
+    let posts: [(String, NotificationCenter, Notification.Name)] = [
+        ("K4-B system colours", .default, NSColor.systemColorsDidChangeNotification),
+        ("K4-C Increase Contrast", NSWorkspace.shared.notificationCenter,
+         NSWorkspace.accessibilityDisplayOptionsDidChangeNotification),
+    ]
+    for (name, centre, notification) in posts {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        clipView.layer?.sublayers?
+            .first(where: { $0.name == TerminalClipView.focusBorderLayerName })?
+            .borderColor = sentinel
+        CATransaction.commit()
+        guard borderColor(on: clipView) == sentinel else {
+            print("error: sentinel colour did not apply — setup failed")
+            exit(2)
+        }
+        centre.post(name: notification, object: nil)
+        pump(0.3, until: { borderColor(on: clipView) != sentinel })
+        let after = borderColor(on: clipView)
+        if after != nil && after != sentinel {
+            ok("\(name): the shipped observer repainted the border")
+        } else {
+            fail("\(name): border is \(after == nil ? "missing" : "still the sentinel") after the post")
+        }
     }
 
     if bad == 0 {

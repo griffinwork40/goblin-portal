@@ -1,6 +1,6 @@
 //
 //  DocumentStatus+Presentation.swift
-//  How a `DocumentStatus` looks in the tab strip: one colour, or nothing.
+//  How a `DocumentStatus` looks in the tab strip: one mark in one colour, or nothing.
 //
 //  Its own file, rather than riding along in `DocumentTabStrip+Drawing.swift`, because
 //  it extends a DIFFERENT type. `DocumentStatus` is declared in `SpaceDocument.swift`
@@ -11,46 +11,73 @@
 //  badge, a Space-level indicator) extends this file instead of reaching into a
 //  drawing routine.
 //
+//  The shape per state and the contrast floor are decided in `TabMarkPolicy.swift`, where
+//  a headless gate can reach them. This file only supplies the preferred colours.
+//
 
 import AppKit
 
 // MARK: - Status presentation
 
-// Was `private extension` when this lived at the bottom of `DocumentTabStrip.swift`.
-// It has to be internal now: the only caller is `drawTab` in
-// `DocumentTabStrip+Drawing.swift`, and Swift's `private` (and `fileprivate`) stop at
-// this file's edge. Internal, not more — nothing outside the module has any business
-// asking what colour a status is.
+// Internal rather than private: the caller is `drawTab` in `DocumentTabStrip+Drawing.swift`,
+// and Swift's `private` stops at this file's edge.
 extension DocumentStatus {
-    /// The dot's colour, or nil for "draw nothing".
+    /// Which mark to draw, or nil for "draw nothing". The state is carried by the mark's
+    /// SHAPE; the colour below only reinforces it.
+    var tabMark: TabMark? {
+        switch self {
+        case .idle: return nil
+        case .running: return .running
+        case .succeeded: return .succeeded
+        case .failed: return .failed
+        case .attention: return .attention
+        }
+    }
+
+    /// The mark's colour over `backdrop` (the tab's own fill), or nil for "draw nothing".
     ///
-    /// System colours, not hex literals: they are the only ones that adapt to Increase
-    /// Contrast and to the window's effective appearance, and this app already derives
-    /// its chrome from the theme rather than hardcoding it (`DocumentTabStrip`'s
-    /// `railBackground`, `SpaceWindowController`'s window colour).
+    /// System colours, not hex literals: they adapt to Increase Contrast and to the
+    /// window's effective appearance. They do not adapt to the THEME, though, and dimmed
+    /// foreground does not guarantee contrast either, so the preferred colour goes through
+    /// `TabMarkContrast.legible`, which leaves it alone when it already clears 3:1.
     ///
     /// `fallback` is the terminal's own foreground, used for `.succeeded`: green would
-    /// be the obvious choice and is the wrong one — a green dot on a tab is the same
+    /// be the obvious choice and is the wrong one — a green mark on a tab is the same
     /// "there is news" weight as a red one, and a finished command is not a problem.
-    /// The neutral dot says "this changed" and leaves red for the case that earned it.
-    func dotColour(fallback: NSColor, isActive: Bool) -> NSColor? {
+    /// The neutral mark says "this changed" and leaves red for the case that earned it.
+    ///
+    /// Call while drawing: dynamic system colours resolve for the current appearance.
+    func dotColour(fallback: NSColor, backdrop: NSColor, isActive: Bool) -> NSColor? {
+        let preferred: NSColor
+        let alpha: Double
         switch self {
         case .idle:
             return nil
         case .running:
             // Set by OSC 133 C (TerminalPane+ShellIntegration.swift). A running command
-            // is the *least* remarkable non-idle state — the dimmest dot, since "a command
-            // is running" is normal and expected; the dot is just a progress indicator.
-            return fallback.withAlphaComponent(isActive ? 0.55 : 0.45)
+            // is the *least* remarkable non-idle state, so it asks for the dimmest mark.
+            (preferred, alpha) = (fallback, isActive ? 0.55 : 0.45)
         case .succeeded:
-            return fallback.withAlphaComponent(isActive ? 0.9 : 0.8)
+            (preferred, alpha) = (fallback, isActive ? 0.9 : 0.8)
         case .failed:
-            return .systemRed
+            (preferred, alpha) = (.systemRed, 1)
         case .attention:
-            // The one wired case. Blue rather than yellow: it is the platform's
-            // "something wants you" colour (unread badges, sidebar dots) and it does not
-            // read as a warning, which a waiting prompt is not.
-            return .controlAccentColor
+            // The platform's "something wants you" colour (unread badges, sidebar dots),
+            // and it does not read as a warning, which a waiting prompt is not.
+            (preferred, alpha) = (.controlAccentColor, 1)
         }
+        return preferred.legibleTabMark(alpha: alpha, over: backdrop, halo: !isActive)
+    }
+}
+
+extension NSColor {
+    /// `TabMarkContrast.legible` for AppKit callers. The hex crossing is the same one
+    /// `effectiveSelectionColors()` uses, and converts catalog colours to sRGB first.
+    func legibleTabMark(alpha: Double, over backdrop: NSColor, halo: Bool) -> NSColor {
+        guard let colour = RGB(hex: hexString), let back = RGB(hex: backdrop.hexString) else {
+            return withAlphaComponent(alpha)
+        }
+        let c = TabMarkContrast.legible(colour, alpha: alpha, over: back, halo: halo)
+        return NSColor(srgbRed: c.r, green: c.g, blue: c.b, alpha: 1)
     }
 }

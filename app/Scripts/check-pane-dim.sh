@@ -20,7 +20,7 @@
 # WHY IT EXISTS
 #
 # A UX audit confirmed that at the flat 0.7 default, the app's own default palette
-# (classic-repaired, fg #8A8A8A on #000000) produces dimmed body text at APCA Lc 20.8
+# (classic-repaired, fg #8A8A8A on #000000 at the time) produced dimmed body text at APCA Lc 20.8
 # — far below the Lc 45 floor the app already enforces for syntax comments and inactive
 # tab-strip labels. The decision logic lives in PaneDimming.effectiveOpacity, which is
 # pure/Foundation-only so it can be compiled standalone and asserted mechanically here.

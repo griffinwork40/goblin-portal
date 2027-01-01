@@ -84,8 +84,16 @@ trap 'rm -rf "$TMP"' EXIT
 mkdir -p "$TMP/pure"
 cp "$HARNESS" "$TMP/pure/main.swift"
 
+# The default palette, resolved from AppConfig.defaults() rather than restated. Config.swift
+# imports AppKit and cannot be linked here, so its one `theme:` argument is read instead.
+DEFAULT_THEME="$(sed -e 's|//.*$||' Sources/GoblinPortal/Config.swift \
+  | sed -nE 's/^[[:space:]]*theme: \.([A-Za-z]+),.*/\1/p')"
+[[ "$DEFAULT_THEME" =~ ^[A-Za-z]+$ ]] || {
+  echo "error: could not read one 'theme: .name,' from AppConfig.defaults()." >&2; exit 2; }
+echo "let shippedDefault = ThemePalette.$DEFAULT_THEME" > "$TMP/pure/default.swift"
+
 if ! swiftc -O -o "$TMP/themecheck" "$VALUES" "$COMMUNITY" "$CONTRAST" "$SYNTAX" "$SYNHARNESS" "$REGISTRY" "$REPAIR" \
-     "$REFERENCE" "$TMP/pure/main.swift" \
+     "$REFERENCE" "$TMP/pure/default.swift" "$TMP/pure/main.swift" \
      2>"$TMP/compile.log"; then
   echo "error: the pure theme sources would not compile standalone — the gate cannot run." >&2
   sed 's/^/    /' "$TMP/compile.log" >&2
@@ -234,6 +242,27 @@ if (( ${#drift[@]} )); then
   for d in "${drift[@]}"; do echo "    - $d" >&2; done
   exit 1
 fi
+
+# ---- falsification: each mutant edits a COPY of ThemeValues.swift and must fail ITS case ----
+mutant() {  # label | shipped hex | mutant hex | declared case
+  OLD="$2" NEW="$3" perl -0pe 's/(static let classicRepaired.*?)\Q$ENV{OLD}\E/$1$ENV{NEW}/s' "$VALUES" > "$TMP/mutant.swift"
+  cmp -s "$VALUES" "$TMP/mutant.swift" && {
+    echo "error: mutant $1 no longer applies to $VALUES." >&2; exit 2; }
+  swiftc -Onone -o "$TMP/mutantcheck" "$TMP/mutant.swift" "$COMMUNITY" "$CONTRAST" "$SYNTAX" \
+    "$SYNHARNESS" "$REGISTRY" "$REPAIR" "$REFERENCE" "$TMP/pure/default.swift" \
+    "$TMP/pure/main.swift" 2>"$TMP/mutant.log" || {
+    echo "error: mutant $1 did not compile." >&2; head -5 "$TMP/mutant.log" >&2; exit 2; }
+  local mout mst=0
+  mout="$("$TMP/mutantcheck" 2>&1)" || mst=$?
+  if [[ $mst -ne 1 ]] || ! grep -qF -- "- $4:" <<<"$mout"; then
+    echo "✗ FAIL: mutant $1 was not caught by '$4' (exit $mst)." >&2; exit 1
+  fi
+  say "  ok  mutant $1 caught by '$4'"
+}
+mutant "old body #8A8A8A"   "#979797" "#8A8A8A" "default palette body >= 7:1"
+mutant "old red #C23621"    "#C94D3A" "#C23621" "default palette ANSI 1 >= 4.5:1"
+mutant "loud body #9D9D9D"  "#979797" "#9D9D9D" "classic-repaired quiet foreground"
+mutant "near-green #D2402A" "#C94D3A" "#D2402A" "classic-repaired CVD red/green"
 
 say "  ok  presets resolve through the gated Foundation-only resolver"
 say "  ok  tab-strip chrome measured for every shipped palette; harness constants match"

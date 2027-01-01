@@ -112,21 +112,29 @@ extension ThemePalette {
     )
 
     /// **Classic Repaired** — Terminal.app Basic's structure with only its demonstrable
-    /// defects repaired. It keeps the true-black ground, quiet `#8A8A8A` body text and
-    /// saturated ANSI ring that make `classic` attractive, but raises blue out of the
-    /// canonical-unreadable range and restores a visible normal/bright blue step.
+    /// defects repaired: the true-black ground, quiet body text and saturated ANSI ring that
+    /// make `classic` attractive, with unreadable blue raised, the collapsed normal/bright
+    /// blue and white steps restored, and (2027-01-01) the two slots below changed.
     ///
-    /// Every other chromatic ANSI value is SwiftTerm's `terminalAppColors` verbatim
-    /// (`Colors.swift:91-108`); bright white is lifted to restore its collapsed pair too.
-    /// The two blues were derived with the shipped OKLab/APCA
-    /// implementation: ANSI 4 reaches Lc 45.1, ANSI 12 reaches 58.9, and their dE-OK
-    /// separation is 0.092. `check-theme-contrast-repair.swift` pins those properties.
+    ///   body  `#8A8A8A` 6.08:1, Lc 39.6  →  `#979797` 7.19:1, Lc 46.2
+    ///   red   `#C23621` 3.84:1           →  `#C94D3A` 4.61:1
+    ///
+    /// Body is the quietest grey with a little margin over 7:1 (`#959595` is 7.01:1); it also
+    /// clears the Lc 45 floor the app holds other text to. Red keeps its hue (31° in OKLab)
+    /// and gives up a little chroma, because simply brightening it walks it into green for a
+    /// red-green colour-blind reader: `#D2402A` is 4.51:1 but only dE-OK 0.102 from ANSI 2,
+    /// under the 0.105 Umber is held to. This one is 0.105 with a visible AA margin.
+    ///
+    /// Every other value is SwiftTerm's `terminalAppColors` (`Colors.swift:91-108`) except the
+    /// two blues (Lc 45.1 / 58.9) and bright white. Bright red stays at `#FC391F`: it is
+    /// already 5.74:1 and still dE-OK 0.095 from the new red.
+    /// `check-theme-contrast-repair.swift` holds all of this.
     static let classicRepaired = ThemePalette(
         name: "classic-repaired",
-        background: "#000000", foreground: "#8A8A8A", cursor: "#A1A8FD",
+        background: "#000000", foreground: "#979797", cursor: "#A1A8FD",
         selection: "#262952",
         ansi: [
-            "#000000", "#C23621", "#25BC24", "#ADAD27",
+            "#000000", "#C94D3A", "#25BC24", "#ADAD27",
             "#818AFC", "#D338D3", "#33BBC8", "#CBCCCD",
             "#818383", "#FC391F", "#31E722", "#EAEC23",
             "#A1A8FD", "#F935F8", "#14F0F0", "#FFFFFF",

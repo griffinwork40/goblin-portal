@@ -10,17 +10,19 @@
 // 0.7 alpha in the same 2pt zone so it reads against the dimmed rail without
 // competing with the status dot.
 //
-// State → colour mapping (palette-independent system colours):
+// State → colour and pattern (palette-independent system colours):
 //   .none          → not drawn
-//   .determinate   → systemGreen, proportional width
-//   .indeterminate → systemBlue, full width (the caller animates if desired;
-//                    we draw static — a static full-width blue bar reads as
-//                    "in progress, unknown amount" without animation cost)
-//   .error         → systemRed, full width
-//   .paused        → systemYellow, proportional width
+//   .determinate   → systemGreen, solid, proportional width
+//   .indeterminate → systemBlue, solid, full width (static: it reads as "in progress,
+//                    unknown amount" without animation cost)
+//   .error         → systemRed, long dashes, full width
+//   .paused        → systemYellow, short dots, proportional width
 //
-// These system colours adapt to Increase Contrast and to the window's effective
-// appearance, matching the reasoning in DocumentStatus+Presentation.swift.
+// The patterns exist because error and paused were red versus yellow and nothing else;
+// they are `ProgressBarPattern` in TabMarkPolicy.swift. Gaps are painted in the tab's own
+// background, because on the active tab the accent line would otherwise show through them
+// and turn a broken bar into a two-tone solid one. Colours go through the same 3:1 rule as
+// the status marks: systemYellow on a white theme is far below it untreated.
 //
 // Legibility across palettes (classic-repaired, umber, afk-light)
 // ---------------------------------------------------------------
@@ -52,7 +54,22 @@ extension DocumentTabStrip {
         let barY = rect.minY   // bottom of the pill
         let trackRect = NSRect(x: rect.minX, y: barY, width: rect.width, height: barHeight)
 
-        let alpha: CGFloat = isActive ? 1.0 : 0.7
+        let alpha = isActive ? 1.0 : 0.7
+        let backdrop = isActive ? contentBackground : railBackground
+
+        func paint(_ colour: NSColor, fraction: CGFloat = 1, pattern: ProgressBarPattern = .solid) {
+            var fill = trackRect
+            fill.size.width *= fraction
+            if pattern != .solid {
+                backdrop.setFill()
+                fill.fill()
+            }
+            colour.legibleTabMark(alpha: alpha, over: backdrop, halo: false).setFill()
+            for run in pattern.runs(width: fill.width) {
+                NSRect(x: fill.minX + run.lowerBound, y: fill.minY,
+                       width: run.upperBound - run.lowerBound, height: barHeight).fill()
+            }
+        }
 
         // Clip to the pill so the bar follows the rounded corners.
         // `tabCornerRadius` is private to +Drawing.swift; read from drawingStyle
@@ -67,26 +84,16 @@ extension DocumentTabStrip {
             break
 
         case .determinate(let pct):
-            let fraction = CGFloat(pct) / 100
-            let fillRect = NSRect(x: trackRect.minX, y: trackRect.minY,
-                                  width: trackRect.width * fraction, height: barHeight)
-            NSColor.systemGreen.withAlphaComponent(alpha).setFill()
-            fillRect.fill()
+            paint(.systemGreen, fraction: CGFloat(pct) / 100)
 
         case .indeterminate:
-            NSColor.systemBlue.withAlphaComponent(alpha).setFill()
-            trackRect.fill()
+            paint(.systemBlue)
 
         case .error:
-            NSColor.systemRed.withAlphaComponent(alpha).setFill()
-            trackRect.fill()
+            paint(.systemRed, pattern: .error)
 
         case .paused(let pct):
-            let fraction = CGFloat(pct) / 100
-            let fillRect = NSRect(x: trackRect.minX, y: trackRect.minY,
-                                  width: trackRect.width * fraction, height: barHeight)
-            NSColor.systemYellow.withAlphaComponent(alpha).setFill()
-            fillRect.fill()
+            paint(.systemYellow, fraction: CGFloat(pct) / 100, pattern: .paused)
         }
 
         NSGraphicsContext.restoreGraphicsState()
