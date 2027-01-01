@@ -176,12 +176,14 @@ if test "$TERM_PROGRAM" = GoblinPortal; and status is-interactive; and not set -
 
     if test $_gp_emit_133 = 0; and set -q _gp_step_token
         function _gp_step_preexec --on-event fish_preexec
+            set -l fish_trace  # `all` traces event handlers too, token included
             _gp_step_begin $argv[1]
             _gp_osc "133;GC"(_gp_step_fields $argv[1])
             set -gu _gp_step_running 1
         end
         function _gp_step_postexec --on-event fish_postexec
             set -l exit_status $status
+            set -l fish_trace
             if set -q _gp_step_running
                 _gp_osc "133;GD;"(_gp_step_code $exit_status)";gpt=$_gp_step_token;gpn=$_gp_step_seq"
                 set -e _gp_step_running
@@ -191,6 +193,7 @@ if test "$TERM_PROGRAM" = GoblinPortal; and status is-interactive; and not set -
 
     if test $_gp_emit_133 = 1
         function _gp_preexec --on-event fish_preexec
+            set -l fish_trace
             if set -q _gp_step_token
                 _gp_step_begin $argv[1]
                 _gp_osc "133;C"(_gp_step_fields $argv[1])
@@ -204,6 +207,7 @@ if test "$TERM_PROGRAM" = GoblinPortal; and status is-interactive; and not set -
         # The guard mirrors zsh's: a postexec with no preexec reports nothing.
         function _gp_postexec --on-event fish_postexec
             set -l exit_status $status
+            set -l fish_trace
             if set -q _gp_cmd_running
                 if set -q _gp_step_token
                     _gp_osc "133;D;"(_gp_step_code $exit_status)";gpt=$_gp_step_token;gpn=$_gp_step_seq"

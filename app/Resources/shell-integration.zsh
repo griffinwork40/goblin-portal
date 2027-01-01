@@ -150,7 +150,8 @@ _gp_urlencode() {
 _gp_take_token() {
     setopt localoptions noxtrace noallexport
     if [[ -n "${GOBLIN_PORTAL_STEP_TOKEN:-}" ]]; then
-        typeset -gH _gp_step_token="$GOBLIN_PORTAL_STEP_TOKEN"  # -H: `set` lists no value
+        # -H: `set` lists no value. +x: one inherited from the environment stays exported.
+        typeset -gH +x _gp_step_token="$GOBLIN_PORTAL_STEP_TOKEN"
     fi
     unset GOBLIN_PORTAL_STEP_TOKEN
 }
@@ -177,9 +178,18 @@ _gp_encode_pwd() {
 # a line too, and its answer cannot be seen from here (preexec gets the text either way),
 # so with any such hook installed no text is sent at all.
 _gp_step_text() {
+    REPLY=";gph=1"
+    # Before `emulate`: zsh reads the pattern with the user's own glob options, and under
+    # ours `*~*` or a ksh-style `@(a|b)` means something else. A malformed pattern is an
+    # error that would end the whole hook, so no C and no D. `always` clears it, and a
+    # pattern that cannot be read withholds the text. `return 0`: under ERR_RETURN a 1 would end it too.
+    if [[ -n "${HISTORY_IGNORE-}" ]]; then
+        local allowed=""
+        { { [[ "$1" == ${~HISTORY_IGNORE} ]] || allowed=1 } always { TRY_BLOCK_ERROR=0 } } 2>/dev/null
+        [[ -n "$allowed" ]] || return 0
+    fi
     emulate -L zsh
     setopt extendedglob
-    REPLY=";gph=1"
     (( ${+functions[zshaddhistory]} || ${#zshaddhistory_functions} )) && return
     if [[ "$2" == 1 ]]; then
         [[ "$1" == ' '* ]] && return
@@ -187,13 +197,6 @@ _gp_step_text() {
         for word in ${(z)1}; do
             [[ "${aliases[$word]-}${galiases[$word]-}" == ' '* ]] && return
         done
-    fi
-    if [[ -n "${HISTORY_IGNORE-}" ]]; then
-        # A malformed pattern is an error that would end the whole hook, so no C and no D.
-        # `always` clears it, and a pattern that cannot be read withholds the text.
-        local allowed=""
-        { { [[ "$1" == ${~HISTORY_IGNORE} ]] || allowed=1 } always { TRY_BLOCK_ERROR=0 } } 2>/dev/null
-        [[ -n "$allowed" ]] || return
     fi
     # Printable ASCII goes as it is except '%' and the separator ';': escaping every space
     # and quote, as a URL needs, is most of the work on a long line.

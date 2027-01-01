@@ -27,7 +27,7 @@ struct CommandStep: Identifiable, Equatable, Sendable {
     /// Anything shown to a person should use `displayCommand`.
     let rawCommand: String?
     let isTruncated: Bool
-    /// The shell's history rules excluded this line (`StepStart.isWithheld`).
+    /// No text because of the shell's history settings (`StepStart.isWithheld`).
     let isWithheld: Bool
     /// The shell's directory when the command started.
     let directory: String?

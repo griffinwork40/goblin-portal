@@ -176,7 +176,8 @@ _gp_urlencode() {
 # The env variable is removed so children do not inherit it, and a second `source`
 # (when it is already gone) keeps the token and the count from the first.
 if [[ -n "${GOBLIN_PORTAL_STEP_TOKEN:-}" ]]; then
-    _gp_step_token="$GOBLIN_PORTAL_STEP_TOKEN"  # not exported: see _gp_quiet
+    unset _gp_step_token  # one inherited from the environment would stay exported
+    _gp_step_token="$GOBLIN_PORTAL_STEP_TOKEN"
 fi
 unset GOBLIN_PORTAL_STEP_TOKEN
 
@@ -328,6 +329,8 @@ _gp_preexec() {
 # The DEBUG trap fires before EVERY simple command, so it must recognise the one
 # that matters: the first command of a line the user typed.
 #   - not armed: a later command of the same line, or a PROMPT_COMMAND entry.
+#   - inside a function or subshell: `set -T` and extdebug trace those too, our own
+#     prompt functions included, and a number counted in a subshell is lost with it.
 #   - COMP_LINE set: a completion function running at the prompt.
 #   - BASH_COMMAND inside PROMPT_COMMAND: Return on an empty line runs no command,
 #     so the trap's next firing is the prompt machinery itself (substring match,
@@ -336,6 +339,7 @@ _gp_preexec() {
 # command it guards.
 _gp_debug_trap() {
     [[ -n "${_gp_at_prompt:-}" ]] || return 0
+    (( ${#FUNCNAME[@]} == 1 && BASH_SUBSHELL == 0 )) || return 0
     [[ -z "${COMP_LINE:-}" ]] || return 0
     [[ "${PROMPT_COMMAND[*]}" == *"$BASH_COMMAND"* ]] && return 0
     unset _gp_at_prompt

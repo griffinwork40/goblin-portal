@@ -127,7 +127,9 @@ struct StepStart: Equatable, Sendable {
     /// Exactly what was typed, control characters included. nil when not sent.
     var command: String?
     var isTruncated = false
-    /// The shell's own history rules excluded this line, so its text was not sent.
+    /// Not sent because of the shell's history settings: they excluded this line, or might
+    /// have. With atuin's zsh hook that is EVERY line, so do not say "excluded" to a person.
+    /// No text and false here means something else (an unreadable mark).
     var isWithheld = false
     var directory: String?
 }
