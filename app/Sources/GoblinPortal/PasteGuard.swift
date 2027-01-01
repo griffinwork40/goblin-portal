@@ -51,14 +51,23 @@ enum PasteGuard {
             guard let insert = pending else { return }
             pending = nil
             guard accepted else { return }
-            settle(view) {
-                // Only the approved text is ever sent. If a program started or ended, or the
-                // shell is not the same one, what the notice said may be untrue: send nothing.
-                guard let view, Session(view) == session, Front(view) == front else {
-                    return explainChange(in: session.window)
-                }
-                send(insert, to: view)
-            }
+            settle(view) { deliver(insert, to: view, session, front, retries: 3) }
+        }
+    }
+
+    /// Only the approved text is ever sent. If a program started or ended, or the shell is not
+    /// the same one, what the notice said may be untrue: send nothing.
+    ///
+    /// A prompt that refreshes itself on a timer can put `git` in front for 20 to 80 ms
+    /// (measured, zsh TRAPALRM and sched), so look again before saying the terminal changed.
+    private static func deliver(
+        _ text: String, to view: GoblinPortalTerminalView?, _ session: Session, _ front: Front, retries: Int
+    ) {
+        guard let view, Session(view) == session else { return explainChange(in: session.window) }
+        if Front(view) == front { return send(text, to: view) }
+        guard retries > 0 else { return explainChange(in: session.window) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak view] in
+            MainActor.assumeIsolated { deliver(text, to: view, session, front, retries: retries - 1) }
         }
     }
 

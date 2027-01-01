@@ -69,7 +69,8 @@ PY
 echo "==> falsification"
 mutant paste-unguarded GoblinPortalTerminalView E3 'PasteGuard.paste(into: self)' 'super.paste(sender as Any)'
 mutant newline-strip-removed PasteText E3 'while let last = s.last, last == "\n"' 'while false, let last = s.last, last == "\n"'
-mutant no-second-look PasteGuard E11 'guard let view, Session(view) == session, Front(view) == front else {' 'guard let view else {'
+mutant no-second-look PasteGuard E11 'if Front(view) == front { return' 'if true { return'
+mutant brief-change-refused PasteGuard E17 'retries: 3' 'retries: 0'
 mutant window-not-checked PasteGuard E15 'a.shell == b.shell && a.window === b.window' 'a.shell == b.shell'
 mutant answer-reused PasteGuard E13 'pending = nil' ''
 mutant tab-sent PasteText S6 '} else if v == 0x09, !keepingTabs {' '} else if false {'

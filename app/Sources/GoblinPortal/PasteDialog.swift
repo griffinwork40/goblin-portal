@@ -32,9 +32,8 @@ enum PasteDialog {
         let facts = notice.facts.map { "• \($0)" }.joined(separator: "\n")
         alert.informativeText = facts.isEmpty ? notice.explanation : facts + "\n\n" + notice.explanation
 
-        // The same width in a narrow window: a sheet may be wider than its window, and a
-        // narrower box made NSAlert pick its 520pt layout anyway (measured, macOS 27.2).
-        let review = PasteReviewView(text: notice.shownText, width: 460)
+        // NSAlert adds 32 pt (measured), which makes 480: the narrowest a Space window can be.
+        let review = PasteReviewView(text: notice.shownText, width: 448)
         if !notice.shownText.isEmpty { alert.accessoryView = review }
 
         var insertResponse: NSApplication.ModalResponse?

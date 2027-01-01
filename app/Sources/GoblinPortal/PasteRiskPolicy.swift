@@ -240,7 +240,9 @@ struct PasteFlowReader {
                     usesAppleScript = true
                     appleScript += call.code.map(\.text).joined(separator: " ") + " "
                 }
-                if call.runsInput || (usesXargs && !call.code.isEmpty) { ran.add(input) }
+                // `| xargs sh -c` gets its code from the pipe.
+                let codeFromXargs = usesXargs && call.script == nil && PasteCommandShapes.shells.contains(name)
+                if call.runsInput || codeFromXargs || (usesXargs && !call.code.isEmpty) { ran.add(input) }
                 let code = Set(call.code.map(\.text)), script = call.script?.text
                 ran.add(sum({ code.contains($0.text) }, { text, _ in text }))
                 if script != nil { ran.add(sum({ $0.text == script }, { _, file in file })) }

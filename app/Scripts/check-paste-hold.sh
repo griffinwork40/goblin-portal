@@ -19,7 +19,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 SRC="Sources/GoblinPortal"
-FILES=(PasteText PasteAddress PasteCommandParser PasteCommandShapes PasteDownloads PasteRiskPolicy PasteDecision
+FILES=(PasteText PasteScripts PasteAddress PasteCommandParser PasteCommandShapes PasteDownloads PasteRiskPolicy PasteDecision
        PasteGuardPolicy ForegroundProcess)
 HARNESS="Scripts/check-paste-hold-harness.swift"
 
@@ -70,7 +70,7 @@ echo "==> falsification"
 mutant newline-strip-removed PasteText P1 'while let last = s.last, last == "\n"' 'while false, let last = s.last, last == "\n"'
 mutant escape-passes PasteText P2 '} else if kind(source, i) != .plain {' '} else if kind(source, i) != .plain, v != 0x1B {'
 mutant inner-newline-passes PasteText P4 'guard !s.contains("'"'"'"), let joined = joinContinuations(s) else { return (result, lines) }' 'let joined = joinContinuations(s) ?? s'
-mutant curl-pipe-removed PasteRiskPolicy R1 'if call.runsInput || (usesXargs && !call.code.isEmpty) { ran.add(input) }' ''
+mutant curl-pipe-removed PasteRiskPolicy R1 'if call.runsInput || codeFromXargs || (usesXargs && !call.code.isEmpty) { ran.add(input) }' ''
 mutant outside-rule-inverted PasteDecision D1 'guard source == .outside, target.isShell else {' 'guard source != .outside, target.isShell else {'
 mutant first-at-sign PasteAddress H1 'authority.lastIndex(of: "@")' 'authority.firstIndex(of: "@")'
 mutant return-pastes PasteDecision W2 'let returnInserts = facts.isEmpty && (!hasBreaks || delivery == .oneBlock)' 'let returnInserts = true'
@@ -83,6 +83,10 @@ mutant heredoc-not-lifted PasteCommandParser R8 'if let skip = hereSkip, skip.at
 mutant tmux-mode-trusted PasteDecision W8 'self = !target.ownsMode ? .unknown : bracketed' 'self = bracketed'
 mutant tab-kept PasteText P8 '} else if v == 0x09, !keepingTabs {' '} else if false {'
 mutant odd-break-deleted PasteText P8 '} else if isOddBreak(v) {' '} else if false {'
+mutant direction-mark-flagged PasteText B1 'return isDirectionMark(s, index) ? .plain : .reordering' 'return .reordering'
+mutant direction-mark-always-kept PasteText R5 'return isDirectionMark(s, index) ? .plain : .reordering' 'return .plain'
+mutant word-break-flagged PasteText B1 'return isWordBreak(s, index) ? .plain : .hidden' 'return .hidden'
+mutant xargs-code-missed PasteRiskPolicy R1 'call.runsInput || codeFromXargs ||' 'call.runsInput ||'
 mutant selector-kept PasteText P8 'return isVariation(s, index) ? .plain : .hidden' 'return .plain'
 mutant long-text-undisclosed PasteDecision W9 '? [onlyFirstPart] : []' '? [] : []'
 mutant words-followed-twice PasteRiskPolicy T3 'texts.append(value)' 'texts.append(value); _ = contents(word)'

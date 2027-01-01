@@ -130,6 +130,13 @@ func pump(_ seconds: Double, until done: () -> Bool = { false }) -> Bool {
     let hidden = "ls \u{200B}\u{7} ; " + risky
     got = afterChange(plain, hidden) { PasteGuard.target = { _ in .otherProgram } }
     check("E11-program-changed", got.isEmpty && notices.count == 2 && notices.last == PastePolicy.changed, got.debugDescription)
+    // A prompt that refreshes on a timer has another program in front for a moment.
+    PasteGuard.target = { _ in .shellPrompt }
+    got = afterChange(plain, hidden) {
+        PasteGuard.target = { _ in .otherProgram }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { PasteGuard.target = { _ in .shellPrompt } }
+    }
+    check("E17-brief-change-is-not-a-change", got == "ls  ; " + risky && notices.count == 1, got.debugDescription)
     PasteGuard.target = { _ in .shellPrompt }
     got = afterChange(plain, hidden) {}
     check("E13-exact-and-once", got == "ls  ; " + risky && notices.count == 1, got.debugDescription)
@@ -277,7 +284,7 @@ func pump(_ seconds: Double, until done: () -> Bool = { false }) -> Bool {
     let bounds = alert.window.contentView?.bounds ?? .zero
     func fits(_ v: NSView) -> Bool { bounds.contains(v.convert(v.bounds, to: nil)) && !v.isHidden }
     check("K8-nothing-cut-off", (alert.buttons as [NSView] + [review].compactMap { $0 }).allSatisfy(fits)
-          && alert.window.frame.width < 600, "\(bounds)")
+          && alert.window.frame.width <= 480, "\(bounds)")
     PasteDialog.show(notice(tail, true), in: window) { _ in }
     pump(3) { window.attachedSheet != nil }
     pump(0.8)

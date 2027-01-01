@@ -28,52 +28,27 @@ enum PasteText {
 
     enum Kind { case plain, hidden, reordering, control, escape }
 
-    /// Classify the scalar at `index`. Neighbours matter for joiners, variation selectors and
-    /// flag tags, which are ordinary parts of emoji and of some scripts. Anywhere else they
-    /// are invisible, so they count as hidden.
+    /// Classify the scalar at `index`. Joiners, direction marks, zero-width spaces, variation
+    /// selectors and flag tags are ordinary parts of some scripts and of emoji, so they are kept
+    /// beside such text (`PasteScripts.swift`). Anywhere else they count as hidden.
     static func kind(_ s: [Unicode.Scalar], _ index: Int) -> Kind {
         let v = s[index].value
         switch v {
         case 0x09, 0x0A, 0x0D: return .plain  // line breaks and tabs are handled by callers
         case 0x1B, 0x90, 0x9B, 0x9D: return .escape
         case 0..<0x20, 0x7F..<0xA0: return .control
-        case 0x061C, 0x200E, 0x200F, 0x202A...0x202E, 0x2066...0x2069: return .reordering
+        case 0x061C, 0x200E, 0x200F: return isDirectionMark(s, index) ? .plain : .reordering
+        case 0x202A...0x202E, 0x2066...0x2069: return .reordering
         case 0x200C, 0x200D: return isJoining(s, index) ? .plain : .hidden
-        case 0xAD, 0x034F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x180E, 0x200B, 0x2028, 0x2029,
+        case 0x200B: return isWordBreak(s, index) ? .plain : .hidden
+        case 0xAD, 0x034F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x180E, 0x2028, 0x2029,
              0x2060...0x2065, 0x206A...0x206F, 0x3164, 0xFEFF, 0xFFA0, 0xFFF9...0xFFFB:
             return .hidden
-        case 0xFE00...0xFE0F, 0x180B...0x180D, 0x180F: return isVariation(s, index) ? .plain : .hidden
+        case 0xFE00...0xFE0F, 0x180B...0x180D, 0x180F, 0xE0100...0xE01EF: return isVariation(s, index) ? .plain : .hidden
         // Tag characters spell invisible ASCII, except in the three flags that use them.
         case 0xE0000...0xE0FFF: return isFlagTag(s, index) ? .plain : .hidden
         default: return .plain
         }
-    }
-
-    private static func isJoining(_ s: [Unicode.Scalar], _ i: Int) -> Bool {
-        guard i > 0, i + 1 < s.count else { return false }
-        let before = s[i - 1], after = s[i + 1]
-        guard before.value != 0x200D, after.value != 0x200D else { return false }
-        func emoji(_ c: Unicode.Scalar) -> Bool { c.value > 0x2000 && c.properties.isEmoji }
-        func joinedScript(_ c: Unicode.Scalar) -> Bool { (0x0600...0x0DFF).contains(c.value) }
-        return ((emoji(before) || (before.value == 0xFE0F && isVariation(s, i - 1))) && emoji(after)) || (joinedScript(before) && joinedScript(after))
-    }
-
-    private static func isVariation(_ s: [Unicode.Scalar], _ i: Int) -> Bool {
-        guard i > 0 else { return false }
-        let base = s[i - 1], v = s[i].value
-        if v < 0xFE00 { return (0x1820...0x18AA).contains(base.value) }  // Mongolian
-        if v < 0xFE0E { return (0x3400...0x9FFF).contains(base.value) || (0xF900...0xFAFF).contains(base.value) }
-        // Digits, # and * are "emoji" only as the start of a keycap.
-        if base.value < 0x80 { return base.properties.isEmoji && i + 1 < s.count && s[i + 1].value == 0x20E3 }
-        return base.properties.isEmoji
-    }
-
-    /// England, Scotland and Wales: a black flag, five tag letters and an end tag.
-    private static func isFlagTag(_ s: [Unicode.Scalar], _ i: Int) -> Bool {
-        guard let flag = (max(0, i - 6)..<i).last(where: { s[$0].value == 0x1F3F4 }), flag + 6 < s.count
-        else { return false }
-        let letters = s[(flag + 1)...(flag + 6)].map { $0.value &- 0xE0000 }
-        return ["gbeng\u{7F}", "gbsct\u{7F}", "gbwls\u{7F}"].contains { $0.unicodeScalars.map(\.value) == letters }
     }
 
     /// Characters some apps use to start a new line or page and a shell does not. Deleting
