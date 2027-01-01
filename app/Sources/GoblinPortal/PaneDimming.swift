@@ -26,13 +26,16 @@
 //
 //  DEFECT CONFIRMED (measured, not inferred)
 //
-//  Under the default palette (`classic-repaired`, `Config.swift:260`), the terminal
-//  foreground is `#8A8A8A` on `#000000` — APCA Lc 39.6, documented as PINNED in AFK.md
-//  and ThemeContrast commentary. At the flat 0.7 default, dimming drops body text to
-//  Lc 20.8, far below APCA's Lc 45 "readable at any size" floor the app already enforces
-//  for syntax comments and the inactive tab-strip label (ThemeContrast.swift §5j,
-//  `SyntaxPalette.readableFloor`). The same issue affects umber at 0.7 (Lc 51.4, only
-//  6.4 Lc above the floor), and both afk-dark and tokyo-night sit exactly at the boundary.
+//  After the 2027-01-01 contrast repair, the default palette (classic-repaired) has
+//  foreground `#9D9D9D` on `#000000` — APCA Lc 49.3, WCAG 7.74:1. This is now ABOVE
+//  the Lc 45 floor, so effectiveOpacity no longer returns 1.0 for this palette; it
+//  returns ~0.95 (the binary-search minimum that keeps composited Lc ≥ 45).
+//
+//  The old foreground was `#8A8A8A` (Lc 39.6). At flat 0.7 dimming that produced
+//  composited Lc 20.8 — far below the Lc 45 floor. The check-pane-dim-harness.swift
+//  falsification still asserts the OLD value fails at 0.7, confirming the floor is real.
+//  The same issue affected umber at 0.7 (Lc 51.4, only 6.4 Lc above the floor), and
+//  both afk-dark and tokyo-night sat exactly at the boundary.
 //
 //  THE RULE — two cases based on whether the user set the key
 //
@@ -115,9 +118,10 @@ enum PaneDimming {
             return explicit
         }
 
-        // Case (B): undimmed foreground already below the floor (the documented PINNED case
-        // for classic-repaired: fg #8A8A8A on #000000 = Lc 39.6). No dimming amount can
-        // help — return 1.0 so the window is at least not actively worsened.
+        // Case (B): undimmed foreground already below the floor. After the 2027-01-01
+        // repair classic-repaired is no longer in this case (fg #9D9D9D = Lc 49.3 > 45).
+        // The case still exists for hypothetical custom palettes with very dim text.
+        // No dimming amount can help — return 1.0 so the window is at least not worse.
         if undimmedLc < dimFloor {
             return 1.0
         }

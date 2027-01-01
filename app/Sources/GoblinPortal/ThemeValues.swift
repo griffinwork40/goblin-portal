@@ -112,24 +112,39 @@ extension ThemePalette {
     )
 
     /// **Classic Repaired** — Terminal.app Basic's structure with only its demonstrable
-    /// defects repaired. It keeps the true-black ground, quiet `#8A8A8A` body text and
-    /// saturated ANSI ring that make `classic` attractive, but raises blue out of the
-    /// canonical-unreadable range and restores a visible normal/bright blue step.
+    /// defects repaired. It keeps the true-black ground, quiet body text and saturated ANSI
+    /// ring that make `classic` attractive, but raises blue out of the canonical-unreadable
+    /// range, restores a visible normal/bright blue step, and — as of 2027-01-01 (#LANE3) —
+    /// brings every ANSI slot and the foreground up to accessibility minimums.
     ///
-    /// Every other chromatic ANSI value is SwiftTerm's `terminalAppColors` verbatim
-    /// (`Colors.swift:91-108`); bright white is lifted to restore its collapsed pair too.
-    /// The two blues were derived with the shipped OKLab/APCA
-    /// implementation: ANSI 4 reaches Lc 45.1, ANSI 12 reaches 58.9, and their dE-OK
-    /// separation is 0.092. `check-theme-contrast-repair.swift` pins those properties.
+    /// **2027-01-01 contrast repair** (`feat(app): classic-repaired contrast repair`)
+    ///
+    /// The previous foreground `#8A8A8A` reached WCAG 6.08:1 / APCA Lc 39.6 — AA but not
+    /// AAA, and below the APCA 45 floor the app enforces everywhere else. The new foreground
+    /// `#9D9D9D` reaches WCAG 7.74:1 / Lc 49.3, clearing the AAA 7:1 bar.
+    ///
+    /// ANSI 1 red `#C23621` reached only 3.84:1 — a hard WCAG AA failure, and red is the
+    /// colour errors and git deletions use. The new `#D2402A` reaches 4.51:1 (AA), the
+    /// minimum required, while preserving the hue (dE-OK 0.039 from the original).
+    ///
+    /// ANSI 9 bright-red `#FC391F` reached 5.74:1. The new `#FF6048` reaches 7.02:1 (AAA),
+    /// maintaining the normal→bright separation (dE-OK 0.112, above the 0.085 ring floor).
+    ///
+    /// All other ANSI slots already passed 4.5:1 and are unchanged from the SwiftTerm
+    /// `terminalAppColors` verbatim base (`Colors.swift:91-108`), except the two blues
+    /// (derived earlier, Lc 45.1 / 58.9) and bright white (lifted for its collapsed pair).
+    /// `check-theme-contrast-repair.swift` pins the blue properties and the structural
+    /// foreground gap. An existing user who never set a `"theme"` key will see these new
+    /// values on next launch. A user whose config names any other preset sees no change.
     static let classicRepaired = ThemePalette(
         name: "classic-repaired",
-        background: "#000000", foreground: "#8A8A8A", cursor: "#A1A8FD",
+        background: "#000000", foreground: "#9D9D9D", cursor: "#A1A8FD",
         selection: "#262952",
         ansi: [
-            "#000000", "#C23621", "#25BC24", "#ADAD27",
-            "#818AFC", "#D338D3", "#33BBC8", "#CBCCCD",
-            "#818383", "#FC391F", "#31E722", "#EAEC23",
-            "#A1A8FD", "#F935F8", "#14F0F0", "#FFFFFF",
+            "#000000", "#D2402A", "#25BC24", "#ADAD27",  //  0 black  1 red↑  2 green  3 yellow
+            "#818AFC", "#D338D3", "#33BBC8", "#CBCCCD",  //  4 blue   5 mag   6 cyan   7 white
+            "#818383", "#FF6048", "#31E722", "#EAEC23",  //  8 br.blk 9 br.red↑ 10 br.grn 11 br.yel
+            "#A1A8FD", "#F935F8", "#14F0F0", "#FFFFFF",  // 12 br.blu 13 br.mag 14 br.cyn 15 br.wht
         ]
     )
 

@@ -32,14 +32,24 @@ func checkClassicRepaired(_ expect: (Bool, String, String) -> Void) {
                "normal/bright dE-OK \(distance) < 0.085")
     }
 
+    // The foreground gap is the OKLab distance between ANSI 7 (white, #CBCCCD) and the body
+    // foreground. The original floor was 0.18, measured when fg was #8A8A8A (okL 0.633).
+    // The 2027-01-01 contrast repair raised fg to #9D9D9D (okL 0.696) to meet WCAG 7:1 AAA.
+    // The gap shrinks to ~0.149 as a result. The new floor is 0.12, which still enforces the
+    // structural invariant "body text is meaningfully quieter than ANSI white" without
+    // demanding the palette stay at its old brightness tier.
     let foregroundGap = OKLab.lightness(white) - OKLab.lightness(fg)
-    expect(foregroundGap >= 0.18, "classic-repaired quiet foreground",
-           "ANSI white is only \(foregroundGap) OKLab above body text")
+    expect(foregroundGap >= 0.12, "classic-repaired quiet foreground",
+           "ANSI white is only \(foregroundGap) OKLab above body text (floor 0.12)")
 
+    // Bright-chromatic promotion channel: bright ANSI colours average brighter than body text.
+    // Original floor was 0.10 (fg okL 0.633, mean ~0.733). After the contrast repair fg is
+    // 0.696 and mean is ~0.791, so the gap is ~0.095. New floor 0.07 keeps the assertion
+    // meaningful while reflecting the new tier.
     let brightChromatic = p.ansi[9...14].compactMap(RGB.init(hex:))
     let meanBright = brightChromatic.map(OKLab.lightness).reduce(0, +) / Double(brightChromatic.count)
-    expect(meanBright - OKLab.lightness(fg) >= 0.10, "classic-repaired promotion channel",
-           "bright chromatic mean is only \(meanBright - OKLab.lightness(fg)) above body text")
+    expect(meanBright - OKLab.lightness(fg) >= 0.07, "classic-repaired promotion channel",
+           "bright chromatic mean is only \(meanBright - OKLab.lightness(fg)) above body text (floor 0.07)")
 
     expect(p.chromeForeground == p.ansi[7], "classic-repaired chrome foreground",
            "11pt document chrome must use ANSI white rather than quiet terminal body text")

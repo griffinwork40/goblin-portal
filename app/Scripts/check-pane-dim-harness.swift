@@ -169,21 +169,44 @@ for (label, palette) in allPalettes {
 // classic-repaired fg #8A8A8A on #000000 = Lc 39.6 undimmed; at opacity 0.7 → Lc 20.8.
 // If APCA.lc(composited(0.7)) >= 45, the threshold is too loose and the other cases
 // are meaningless.
+// Falsification uses the OLD classic-repaired foreground (#8A8A8A, Lc 39.6) to confirm the
+// threshold would reject it. The new foreground (#9D9D9D) is Lc 49.3 and will dim, so we
+// keep this falsification against the OLD value — it proves the floor is not vacuously loose.
 if let bg = RGB(hex: "#000000"), let fg = RGB(hex: "#8A8A8A") {
     let lc07 = compositedLc(fg: fg, bg: bg, opacity: 0.7)
     expect(lc07 < PaneDimming.dimFloor,
-           "falsification: flat 0.7 must FAIL for classic-repaired",
+           "falsification: flat 0.7 must FAIL for OLD classic-repaired fg #8A8A8A",
            "got Lc \(f1(lc07)) >= \(Int(PaneDimming.dimFloor)) — threshold is too loose, "
            + "the other cases mean nothing")
-
-    // And confirm the effective opacity for classic-repaired is exactly 1.0 (pinned).
+    // The OLD fg must be pinned (below floor, returns 1.0).
     var wf: [String] = []
-    let effCR = PaneDimming.effectiveOpacity(
+    let effOld = PaneDimming.effectiveOpacity(
         background: "#000000", foreground: "#8A8A8A",
         userOpacity: nil, warnings: &wf)
-    expect(effCR == 1.0,
-           "falsification: classic-repaired effective opacity is 1.0 (pinned)",
-           "got \(f2(effCR)) — expected no dimming for a palette already below the floor")
+    expect(effOld == 1.0,
+           "falsification: OLD #8A8A8A effective opacity is 1.0 (pinned, below floor)",
+           "got \(f2(effOld)) — Lc 39.6 is below the floor; no dimming amount can help")
+}
+
+// Classic-repaired: after the 2027-01-01 contrast repair, fg is #9D9D9D (Lc 49.3) which is
+// ABOVE the floor, so effectiveOpacity no longer returns 1.0. The palette now actually dims
+// (min safe opacity ~0.95). The old falsification below still proves the floor rejects the
+// OLD values (#8A8A8A, Lc 39.6); separately, confirm the new fg does NOT return 1.0.
+if let bg = RGB(hex: "#000000"), let fg = RGB(hex: "#9D9D9D") {
+    var wNew: [String] = []
+    let effNew = PaneDimming.effectiveOpacity(
+        background: "#000000", foreground: "#9D9D9D",
+        userOpacity: nil, warnings: &wNew)
+    // After the repair, classic-repaired's fg is above Lc 45, so the palette dims (not 1.0).
+    expect(effNew < 1.0,
+           "classic-repaired after repair: dims (not pinned 1.0)",
+           "got \(effNew) — expected < 1.0 because #9D9D9D is Lc 49.3, above the floor")
+    // Composited Lc must still meet the floor at the returned opacity.
+    let compositedLcNew = compositedLc(fg: fg, bg: bg, opacity: effNew)
+    expect(compositedLcNew >= PaneDimming.dimFloor,
+           "classic-repaired after repair: composited Lc clears floor",
+           "Lc \(f1(compositedLcNew)) < floor \(Int(PaneDimming.dimFloor)) at opacity \(f2(effNew))")
+    _ = wNew
 }
 
 // Also: umber at 0.7 must NOT clear 45 at 0.65, confirming that umber needs a tighter cap.
@@ -194,9 +217,6 @@ if let bg = RGB(hex: "#19120D"), let fg = RGB(hex: "#E5DFD6") {
     expect(lc065 >= PaneDimming.dimFloor,
            "umber at 0.65 clears floor",
            "Lc \(f1(lc065)) < floor \(Int(PaneDimming.dimFloor))")
-    // At 0.7 umber is still above the floor too (Lc 51.4 full → 51.4 * 0.7 / 1.0 ≈ ?)
-    // Actually umber at 0.7 = Lc 51.4, so it does clear 45. But our function returns
-    // the floor-safe value (≤0.7), so we check the returned value instead.
     var wu: [String] = []
     let effUmber = PaneDimming.effectiveOpacity(
         background: "#19120D", foreground: "#E5DFD6",
@@ -205,7 +225,7 @@ if let bg = RGB(hex: "#19120D"), let fg = RGB(hex: "#E5DFD6") {
     expect(compLc >= PaneDimming.dimFloor,
            "umber effective opacity clears floor",
            "Lc \(f1(compLc)) < \(Int(PaneDimming.dimFloor)) at opacity \(f2(effUmber))")
-    _ = lc07  // silence unused warning
+    _ = lc07
 }
 
 // ------------------------------------------------------- verdict

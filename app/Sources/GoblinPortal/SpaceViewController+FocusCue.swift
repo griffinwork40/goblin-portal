@@ -4,13 +4,14 @@
 //
 //  WHY THIS EXISTS
 //
-//  Under the default theme (classic-repaired), `PaneDimming.effectiveOpacity` returns
-//  1.0 because the undimmed body text (#8A8A8A on #000000, Lc 39.6) is already below
-//  the Lc 45 floor — any opacity < 1.0 would only worsen contrast. The hollow
-//  unfocused cursor that SwiftTerm draws is then the sole split-focus cue, which is
-//  subtle enough to be missed. This file supplies a second cue that never touches text
-//  contrast: a 1pt border layer on the focused pane's TerminalClipView, coloured from
-//  `config.effectiveAccent` (the cursor/accent colour) at 0.55 alpha.
+//  After the 2027-01-01 contrast repair the default theme (classic-repaired) now has
+//  body text #9D9D9D on #000000 (Lc 49.3, WCAG 7.74:1), so `PaneDimming.effectiveOpacity`
+//  no longer returns 1.0 — the palette dims at ~0.95 opacity. The hollow unfocused cursor
+//  is still a subtle cue on its own, so this file keeps the accent border as a second,
+//  complementary signal. The border is 1pt, drawn inside the focused pane's
+//  `TerminalClipView`, coloured from `config.effectiveAccent` (the cursor/accent colour)
+//  at an alpha derived by `FocusBorderPolicy.effectiveAlpha` — guaranteed ≥ 3:1 WCAG
+//  (SC 1.4.11 Non-text Contrast) against the theme background.
 //
 //  DESIGN CHOICE — always show when split, not only when dimming is ineffective
 //
@@ -159,7 +160,16 @@ extension SpaceViewController {
         // colour (like `NSColor.controlAccentColor`) for the current appearance at
         // the moment of call — which is correct now that `subscribeToSystemColorChanges()`
         // re-runs this path whenever the system accent changes mid-session (#249).
-        let borderCGColor = accentColor.withAlphaComponent(0.55).cgColor
+        // `FocusBorderPolicy.effectiveAlpha` binary-searches the minimum alpha that keeps
+        // WCAG 3:1 (SC 1.4.11 Non-text Contrast) then clamps to [0.55…0.75] normally, or
+        // [0.70…0.75] under Increase Contrast. Pure computation in `FocusBorderPolicy.swift`
+        // (Foundation-only, gated by `check-focus-border.sh`).
+        let policyAlpha = FocusBorderPolicy.effectiveAlpha(
+            accent: config.effectiveAccent.hexString,
+            background: config.effectiveBackground.hexString,
+            increaseContrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        )
+        let borderCGColor = accentColor.withAlphaComponent(policyAlpha).cgColor
 
         for leaf in leaves {
             if leaf.view === focusedView {
