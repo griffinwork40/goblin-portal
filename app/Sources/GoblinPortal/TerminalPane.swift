@@ -40,6 +40,7 @@ final class TerminalPane: NSObject, @preconcurrency LocalProcessTerminalViewDele
         didSet {
             guard status != oldValue else { return }
             documentDelegate?.documentDidChangeStatus(self)
+            if status == .attention { announce(.needsAttention) }  // +Accessibility.swift
         }
     }
 
@@ -101,6 +102,7 @@ final class TerminalPane: NSObject, @preconcurrency LocalProcessTerminalViewDele
         // override rather than a delegate slot.
         view.bellDelegate = self
         registerNotifications() // Install before the shell can emit its first OSC.
+        observeCommandsForAnnouncements()
         view.autoresizingMask = [.width, .height]
         apply(config: config)
     }

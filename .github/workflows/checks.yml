@@ -120,6 +120,7 @@ jobs:
             check-cursor-style.sh \
             check-renderer-config.sh \
             check-links.sh \
+            check-terminal-accessibility-policy.sh \
             check-command-outcome.sh \
             check-close-confirm.sh \
             check-shell-integration.sh \

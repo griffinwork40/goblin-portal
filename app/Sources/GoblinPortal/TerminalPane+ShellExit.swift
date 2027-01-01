@@ -60,6 +60,7 @@ extension TerminalPane {
     /// blocked by a busy split peer — entering kept state lets the tab stay usable).
     func enterKeptState(waitStatus: Int32?, directory: String?) {
         isShellExited = true
+        announce(.shellEnded)
         // Reuse the existing finished-good / finished-bad marks. Unlike a
         // command's mark, an exited shell's mark persists across tab focus.
         status = waitStatus.map { WIFEXITED($0) && WEXITSTATUS($0) == 0 } == true

@@ -290,6 +290,8 @@ final class GoblinPortalTerminalView: LocalProcessTerminalView {
     /// Event monitor handle for smooth scroll interception -- see
     /// `GoblinPortalTerminalView+SmoothScroll.swift` for the wiring and its `@objc` overrides.
     var scrollMonitor: Any?
+    lazy var accessibilityText = TerminalAccessibilityElement(view: self)  // +Accessibility.swift
+    override func rangeChanged(source: TerminalView, startY: Int, endY: Int) { accessibilityText.contentDidChange() }
 
     /// Typing snaps to the grid. Terminal replies (sendResponse, Terminal.swift:4942-4966;
     /// focus/mouse reports) arrive here by the same route (MacTerminalView.swift:860-862), so
