@@ -63,6 +63,7 @@ enum PasteDialog {
 /// The pasted text in a scrolling, selectable, read-only box.
 final class PasteReviewView: NSView, NSTextViewDelegate {
     let textView: NSTextView
+    private var openedAt = Date.distantPast
     weak var cancelButton: NSButton?
     weak var returnButton: NSButton?
     weak var insertButton: NSButton?
@@ -84,7 +85,12 @@ final class PasteReviewView: NSView, NSTextViewDelegate {
         textView.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
         textView.textColor = .textColor
         textView.string = text
+        // Setting the text leaves the insertion point at its end.
+        textView.setSelectedRange(NSRange(location: 0, length: 0))
         textView.delegate = self
+        scroll.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: scroll.contentView)
         textView.setAccessibilityLabel("Text you are about to paste")
     }
 
@@ -92,11 +98,17 @@ final class PasteReviewView: NSView, NSTextViewDelegate {
     required init?(coder: NSCoder) { fatalError("PasteReviewView: use init(text:width:)") }
 
     /// After AppKit's layout: mark the button Return presses, and show the text from its start.
-    /// Laying out a long text left it scrolled to the middle, with the command out of sight.
     func settle() {
         if let cell = returnButton?.cell as? NSButtonCell { window?.defaultButtonCell = cell }
         if let container = textView.textContainer { textView.layoutManager?.ensureLayout(for: container) }
         textView.scroll(.zero)
+        openedAt = Date()
+    }
+
+    /// About 0.4 s into opening, AppKit scrolls a long text to its middle, which put the command
+    /// out of sight (measured). Hold the start for the first second only.
+    @objc private func scrolled() {
+        if textView.visibleRect.minY > 0, Date().timeIntervalSince(openedAt) < 1 { textView.scroll(.zero) }
     }
 
     /// Focus on a button or on nothing.

@@ -79,7 +79,7 @@ mutant paste-behind-sheet PasteGuard K10 'guard view.window?.attachedSheet == ni
 mutant return-pastes PasteDialog K2 'notice.returnInserts ? alert.buttons.first : cancel' 'alert.buttons.last'
 mutant command-return-unhandled PasteDialog K11 'if flags == .command, isReturn, let insertButton {' 'if false, isReturn, let insertButton {'
 mutant default-button-left-to-appkit PasteDialog K14 'window?.defaultButtonCell = cell' '_ = cell'
-mutant text-not-at-start PasteDialog K13 'textView.scroll(.zero)' ''
+mutant text-not-at-start PasteDialog K13 'timeIntervalSince(openedAt) < 1' 'timeIntervalSince(openedAt) < 0'
 mutant copy-not-recorded PasteGuard C1 '(board.name, count) : nil' 'nil : nil'
 [[ $ran -eq 1 ]] || { echo "error: no mutant ran" >&2; exit 2; }
 exit $survived

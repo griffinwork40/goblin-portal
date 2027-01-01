@@ -278,7 +278,14 @@ func pump(_ seconds: Double, until done: () -> Bool = { false }) -> Bool {
     func fits(_ v: NSView) -> Bool { bounds.contains(v.convert(v.bounds, to: nil)) && !v.isHidden }
     check("K8-nothing-cut-off", (alert.buttons as [NSView] + [review].compactMap { $0 }).allSatisfy(fits)
           && alert.window.frame.width < 600, "\(bounds)")
-    check("K13-opens-at-the-start", review?.textView.visibleRect.minY == 0, "\(review?.textView.visibleRect ?? .zero)")
+    PasteDialog.show(notice(tail, true), in: window) { _ in }
+    pump(3) { window.attachedSheet != nil }
+    pump(0.8)
+    func reviews(_ v: NSView) -> [PasteReviewView] { (v as? PasteReviewView).map { [$0] } ?? v.subviews.flatMap(reviews) }
+    let shown = window.attachedSheet?.contentView.map(reviews)?.first?.textView.visibleRect
+    check("K13-opens-at-the-start", shown?.minY == 0, "\(String(describing: shown))")
+    if let sheet = window.attachedSheet { window.endSheet(sheet) }
+    pump(0.5)
     check("K9-label", review?.textView.accessibilityLabel() == "Text you are about to paste")
 
     // ── The whole path with the real sheet, and a second paste behind it ─────────────
