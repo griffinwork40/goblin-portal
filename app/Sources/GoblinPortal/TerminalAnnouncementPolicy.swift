@@ -24,8 +24,9 @@ enum TerminalAnnouncementPolicy {
     /// A program can print the markers itself, so repeats are limited.
     static let minimumGap: TimeInterval = 1
 
-    /// - Parameter place: the folder, used to name a pane the user is not in.
-    static func text(for event: Event, isCurrentPane: Bool, place: String) -> String? {
+    /// - Parameter place: the folder, used to name a pane the user is not in. Evaluated only
+    ///   for a message that says it, because finding the folder asks the kernel.
+    static func text(for event: Event, isCurrentPane: Bool, place: @autoclosure () -> String) -> String? {
         let text: String
         switch event {
         case .commandFinished(let code?, _) where code != 0:
@@ -42,7 +43,7 @@ enum TerminalAnnouncementPolicy {
         case .shellEnded:
             text = "Shell ended. Press Return to restart it, or Command W to close"
         }
-        return isCurrentPane ? "\(text)." : "Terminal in \(place): \(text)."
+        return isCurrentPane ? "\(text)." : "Terminal in \(place()): \(text)."
     }
 }
 
@@ -73,6 +74,15 @@ struct TerminalAXCoalescer {
 /// pauses. Changes on the cursor's own row are not spoken, because that is where typed
 /// characters echo (the screen reader has its own typing echo) and where progress bars spin.
 struct TerminalOutputSpeech {
+    /// THE SWITCH for reading new output aloud. Terminals normally do it, but no VoiceOver
+    /// user has tried this one. If output is heard twice (once from here, once from
+    /// VoiceOver's own reading of the changed text), set this to false; nothing else changes.
+    static let speaksNewOutput = true
+
+    static func isAllowed(screenReaderRunning: Bool, isFocusedPane: Bool) -> Bool {
+        speaksNewOutput && screenReaderRunning && isFocusedPane
+    }
+
     static let quiet: TimeInterval = 0.3
     static let longestWait: TimeInterval = 5
     static let maximumLines = 12

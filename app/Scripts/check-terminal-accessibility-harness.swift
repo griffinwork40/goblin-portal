@@ -6,6 +6,10 @@
 //  The window is on screen but invisible (alpha 0, clicks pass through), because SwiftTerm
 //  draws no frames for a window off screen. It reports itself as key without taking focus.
 //
+//  Arguments name the groups to run (text, client, say, focus); none means all. A mutant runs
+//  only its own group, so a step it has nothing to do with cannot decide its result. Cases
+//  that need no long-lived pane are in check-terminal-accessibility-cases.swift.
+//
 import AppKit
 import ApplicationServices
 import SwiftTerm
@@ -31,6 +35,10 @@ final class QuietWindow: NSWindow {
     window.isReleasedWhenClosed = false
     return window
 }
+/// The environment, not the app, stopped the run. The reason is always printed.
+func cannotJudge(_ why: String) -> Never { print("error: \(why)"); exit(2) }
+let groups = Set(CommandLine.arguments.dropFirst())
+func wants(_ group: String) -> Bool { groups.isEmpty || groups.contains(group) }
 nonisolated(unsafe) var notes: [String: Int] = [:]
 nonisolated(unsafe) var spoken: [String] = []
 func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
@@ -51,6 +59,10 @@ func findTextArea(_ element: AXUIElement, depth: Int = 0) -> AXUIElement? {
     defer { try? FileManager.default.removeItem(at: folder) }
     FileManager.default.createFile(atPath: folder.appendingPathComponent("a.txt").path, contents: nil)
 
+    if wants("text") || wants("client") || wants("say") { terminalCases(folder) }
+    if wants("focus") { focusCases(folder) }
+}
+@MainActor func terminalCases(_ folder: URL) {
     let pane = TerminalPane(config: AppConfig.defaults(), frame: NSRect(x: 0, y: 0, width: 640, height: 400),
                             workingDirectory: folder)
     let view = pane.view, ax = view.accessibilityText
@@ -64,11 +76,15 @@ func findTextArea(_ element: AXUIElement, depth: Int = 0) -> AXUIElement? {
     func value() -> String { ax.accessibilityValue() as? String ?? "nil" }
     let cols = view.getTerminal().cols, rows = view.getTerminal().rows
 
-    // IDLE comes first: nothing has read the terminal yet.
     let chunk = (0..<500).map { "flood \($0) some ordinary output text\r\n" }.joined()
+    // IDLE comes first: nothing has read the terminal, and no screen reader runs.
+    func marks(_ code: Int) { spoken = []; feed("\u{1b}]133;C\u{7}"); feed("\u{1b}]133;D;\(code)\u{7}"); pump(0.2) }
     for _ in 0..<40 { view.feed(text: chunk); pump(0.01) }
-    check("IDLE", ax.captures == 0 && !ax.isWatching && !view.notifyUpdateChanges, "captures \(ax.captures)")
+    marks(3)
+    check("IDLE", ax.captures == 0 && !ax.isWatching && !view.notifyUpdateChanges
+        && !pane.isObservingCommands && spoken.isEmpty, "captures \(ax.captures) observing \(pane.isObservingCommands) \(spoken)")
 
+    if wants("text") {
     // IDENTITY
     check("IDENTITY", ax.accessibilityRole() == .textArea && ax.isAccessibilityElement()
         && ax.accessibilityLabel() == "Terminal, \(folder.lastPathComponent)" && ax.isAccessibilityFocused()
@@ -142,24 +158,7 @@ func findTextArea(_ element: AXUIElement, depth: Int = 0) -> AXUIElement? {
     check("SCROLLED", visible.hasPrefix("row \(top)\n") && visible.split(separator: "\n").count == rows, "\(visible.prefix(30).debugDescription) want row \(top)")
     view.scrollDown(lines: 50); pump(0.1)
 
-    // RACE: output parsed on another thread while every query runs.
-    let finished = DispatchSemaphore(value: 0)
-    DispatchQueue.global().async { for _ in 0..<60 { view.feed(text: chunk) }; finished.signal() }
-    var queries = 0, torn = Set<String>(), raceCache = TerminalAXCache()
-    repeat {
-        let document = view.captureAccessibilityDocument(cache: &raceCache).document
-        if document.value.utf16.count != document.length { torn.insert("length") }
-        for (index, line) in document.lines.enumerated() where index != document.cursorLine {
-            let text = line.row.text
-            if !text.isEmpty, !text.hasPrefix("row "),
-               text.range(of: #"^flood \d+ some ordinary output text$"#, options: .regularExpression) == nil { torn.insert(text) }
-        }
-        for line in [0, 5, 400, 9999] { _ = ax.accessibilityFrame(for: ax.accessibilityRange(forLine: line)) }
-        queries += 1
-        pump(0.005)
-    } while finished.wait(timeout: .now()) == .timedOut
-    check("RACE", torn.isEmpty && queries > 3, "\(queries) rounds, torn \(torn.prefix(3))")
-    pump(0.5)
+    race(view, chunk)
 
     // COST, for the record and with a loose ceiling (debug build).
     var cold = TerminalAXCache()
@@ -168,38 +167,41 @@ func findTextArea(_ element: AXUIElement, depth: Int = 0) -> AXUIElement? {
     print(String(format: "       cost (debug build): first copy %.1f ms, unchanged %.2f ms, %d rows", coldMs, warmMs, cold.entries.count))
     check("COST", cold.copiedRows == 0 && coldMs < 500, "\(coldMs) ms, recopied \(cold.copiedRows)")
 
-    // AX API on this process only: the tree, and what a client hears under a flood.
-    let me = AXUIElementCreateApplication(getpid())
-    guard let windows = attribute(me, "AXWindows") as? [AXUIElement], !windows.isEmpty else {
-        print("error: this process cannot query its own AX tree (trusted: \(AXIsProcessTrusted()))"); exit(2)
     }
-    let area = windows.lazy.compactMap { findTextArea($0) }.first
-    check("AX-TREE", area.flatMap { attribute($0, "AXValue") as? String } == value(), "no text area with the terminal's value")
-    var observer: AXObserver?
-    AXObserverCreate(getpid(), { _, element, name, _ in
-        let role = attribute(element, "AXRole") as? String ?? "?"
-        notes["\(name) \(role)", default: 0] += 1
-    }, &observer)
-    guard let observer else { print("error: no AX observer"); exit(2) }
-    CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .defaultMode)
-    for name in ["AXValueChanged", "AXSelectedTextChanged"] {
-        guard AXObserverAddNotification(observer, me, name as CFString, nil) == .success else { print("error: cannot observe"); exit(2) }
-    }
+
+    if wants("client") {
+    clientCases(window, ax)
     _ = value(); spoken = []
     let capturesBefore = ax.captures, began = Date()
     while Date().timeIntervalSince(began) < 3 { view.feed(text: "tick \(Date())\r\n"); pump(0.008) }
     pump(0.8)
     let texts = notes["AXValueChanged AXTextArea"] ?? 0
     check("FLOOD-RATE", texts >= 5 && texts <= 18 && ax.captures - capturesBefore <= 24, "\(notes) captures \(ax.captures - capturesBefore)")
-    check("FLOOD-SOURCE", notes.keys.allSatisfy { $0.hasSuffix("AXTextArea") }, "\(notes)")
+    // The scroll bar says so once when scrollback first exists; nothing else may speak per frame.
+    check("FLOOD-SOURCE", notes.allSatisfy { $0.key.hasSuffix("AXTextArea") || ($0.key.hasSuffix("AXScrollBar") && $0.value <= 2) }, "\(notes)")
+    check("SPEAK-NO-READER", spoken.isEmpty, "\(spoken)")  // a client, but not a screen reader
+
+    ScreenReader.shared.isRunning = true
+    _ = value(); pump(0.5); spoken = []
+    let flood = Date()
+    while Date().timeIntervalSince(flood) < 1.5 { view.feed(text: "tick \(Date())\r\n"); pump(0.008) }
+    pump(1)
     check("FLOOD-SPEECH", spoken.count == 1 && spoken[0].contains("new lines. Last line: tick"), "\(spoken)")
     spoken = []; feed("$ demo"); pump(0.6)
     check("SPEAK-TYPING", spoken.isEmpty, "\(spoken)")
     feed("\r\nresult one\r\nresult two\r\n"); pump(1)
     check("SPEAK-OUTPUT", spoken == ["result one\nresult two"], "\(spoken)")
 
+    window.makeFirstResponder(nil); spoken = []
+    feed("$ other\r\nnot for now\r\n"); pump(1)
+    window.makeFirstResponder(view); feed("$ "); pump(1)
+    check("SPEAK-UNFOCUSED", spoken.isEmpty, "\(spoken)")
+    ScreenReader.shared.isRunning = false
+    }
+
+    if wants("say") {
+    ScreenReader.shared.isRunning = true
     // ANNOUNCEMENTS through the pane: shell marks, status, shell exit.
-    func marks(_ code: Int) { spoken = []; feed("\u{1b}]133;C\u{7}"); feed("\u{1b}]133;D;\(code)\u{7}"); pump(0.2) }
     marks(0); check("SAY-QUICK", spoken.isEmpty, "\(spoken)")
     marks(3); check("SAY-FAIL", spoken == ["Command failed, exit code 3."], "\(spoken)")
     window.makeFirstResponder(nil); pump(1.1); spoken = []
@@ -209,53 +211,24 @@ func findTextArea(_ element: AXUIElement, depth: Int = 0) -> AXUIElement? {
     pane.enterKeptState(waitStatus: 0, directory: nil); pump(0.2)
     check("SAY-SHELL", spoken.filter { $0.hasPrefix("Shell ended.") }.count == 1, "\(spoken)")
 
+    ScreenReader.shared.isRunning = false
+    check("SAY-STOP", !pane.isObservingCommands, "still observing with no screen reader")
+
     // IDLE-STOP: the client went away; output alone must turn the watching off.
     _ = value(); let limit = Date()
     while view.notifyUpdateChanges, Date().timeIntervalSince(limit) < 20 { view.feed(text: "z \(Date())\r\n"); pump(0.02) }
     check("IDLE-STOP", !view.notifyUpdateChanges && !ax.isWatching, "still watching after 20 s")
 
-    // NO-ECHO: a real pty with echo off, as at a password prompt.
-    let secret = GoblinPortalTerminalView(frame: NSRect(x: 0, y: 0, width: 640, height: 400))
-    secret.startProcess(executable: "/bin/sh", args: ["-c", "stty -echo; printf 'Password: '; read x; printf 'got %d' ${#x}; sleep 5"])
-    pump(5) { (secret.accessibilityText.accessibilityValue() as? String)?.contains("Password:") == true }
-    secret.send(txt: "hunter2-demo\n")
-    pump(5) { (secret.accessibilityText.accessibilityValue() as? String)?.contains("got 12") == true }
-    let prompt = secret.accessibilityText.accessibilityValue() as? String ?? ""
-    check("NO-ECHO", prompt.contains("got 12") && !prompt.contains("hunter2"), prompt.debugDescription)
-    secret.terminate()
-
-    // KEYBOARD: the command from the terminal to the sidebar and back.
-    let space = SpaceViewController(config: AppConfig.defaults(), root: folder)
-    let host = makeWindow(NSSize(width: 900, height: 600))
-    host.contentViewController = space
-    host.orderFrontRegardless(); pump(0.3)
-    let document = space.addTerminalDocument(start: false) as? TerminalPane; pump(0.3)
-    space.fileTree.refreshSynchronously()  // the app does this when the window becomes key
-    host.makeFirstResponder(document?.view)
-    space.splitViewItems.first?.isCollapsed = true
-    let sent = { _ = NSApp.sendAction(#selector(SpaceViewController.switchFocusBetweenSidebarAndDocument(_:)), to: host.firstResponder?.tryTarget(), from: nil) }
-    sent(); pump(0.2)
-    let list = space.fileTree.outlineView
-    check("KEY-SIDEBAR", host.firstResponder === list && list.selectedRow >= 0
-        && space.splitViewItems.first?.isCollapsed == false, "\(type(of: host.firstResponder)) row \(list.selectedRow) of \(list.numberOfRows) selected of \(list.numberOfRows)")
-    sent(); pump(0.2)
-    check("KEY-BACK", document != nil && host.firstResponder === document?.view, "\(String(describing: host.firstResponder))")
-    document?.documentWillClose(); pane.documentWillClose()
-}
-extension NSResponder {
-    /// What AppKit's menu dispatch does: the first object in the chain that answers.
-    func tryTarget() -> NSResponder? {
-        let action = #selector(SpaceViewController.switchFocusBetweenSidebarAndDocument(_:))
-        var next: NSResponder? = self
-        while let current = next, !current.responds(to: action) { next = current.nextResponder }
-        return next
+    hiddenTypingCases(folder)
     }
+    pane.documentWillClose()
 }
 
 @main enum Harness {
     @MainActor static func main() {
-        if NSWorkspace.shared.isVoiceOverEnabled { print("error: VoiceOver is on; results would differ"); exit(2) }
-        NSApplication.shared.setActivationPolicy(.accessory)
+        if NSWorkspace.shared.isVoiceOverEnabled { cannotJudge("VoiceOver is on; results would differ") }
+        setvbuf(stdout, nil, _IOLBF, 0)  // a mutant that traps must not take its marker with it
+        HarnessApp.shared.setActivationPolicy(.accessory)
         NSApp.finishLaunching()
         run()
         print(bad == 0 ? "ALL-OK" : "\(bad) FAILED")

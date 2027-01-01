@@ -13,6 +13,13 @@
 //    exactly like a success (`CommandOutcome.of`), and that failure is the one a person who
 //    cannot see the red text needs to hear about.
 //
+//  TRUST. OSC 133 is ordinary output: any program, or a file shown with `cat`, can print
+//  "finished" or "failed" marks. It is the trust the tab dots already have, and a false mark
+//  only causes a false sentence. When authenticated steps land (PR #335), `TerminalPane.steps`
+//  should replace `observeShellMarks`, the one function that knows the source.
+//
+//  COST. With no screen reader running nothing is observed and no folder is looked up.
+//
 
 import AppKit
 import SwiftTerm
@@ -25,6 +32,33 @@ enum TerminalAnnouncer {
             element: window ?? NSApplication.shared, notification: .announcementRequested,
             userInfo: [.announcement: text,
                        .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+    }
+}
+
+/// Whether VoiceOver is running, and the panes to tell when that changes.
+@MainActor
+final class ScreenReader {
+    static let shared = ScreenReader()
+    private var observation: NSKeyValueObservation?
+    private let panes = NSHashTable<TerminalPane>.weakObjects()
+
+    /// Settable so the gate can act as a screen reader without starting one.
+    var isRunning = NSWorkspace.shared.isVoiceOverEnabled {
+        didSet {
+            guard isRunning != oldValue else { return }
+            panes.allObjects.forEach { $0.screenReaderDidChange() }
+        }
+    }
+
+    private init() {
+        observation = NSWorkspace.shared.observe(\.isVoiceOverEnabled) { _, _ in
+            DispatchQueue.main.async { Self.shared.isRunning = NSWorkspace.shared.isVoiceOverEnabled }
+        }
+    }
+
+    func add(_ pane: TerminalPane) {
+        panes.add(pane)
+        if isRunning { pane.screenReaderDidChange() }
     }
 }
 
@@ -65,6 +99,7 @@ extension TerminalPane {
     private var isCurrentPane: Bool { isActiveDocument && view.window?.firstResponder === view }
 
     func announce(_ event: TerminalAnnouncementPolicy.Event) {
+        guard ScreenReader.shared.isRunning else { return }
         let state = announcements
         let now = ProcessInfo.processInfo.systemUptime
         // The end of the shell is always said: it changes what the keyboard does.
@@ -75,10 +110,17 @@ extension TerminalPane {
         TerminalAnnouncer.post(text, view.window)
     }
 
-    /// Installed from `init`. Costs one small copy per shell mark (a few per command); events
-    /// arrive on SwiftTerm's private queue, hence the hop.
-    func observeCommandsForAnnouncements() {
-        announcements.observation = view.observeOscEvents(codes: [133]) { [weak self] event in
+    var isObservingCommands: Bool { announcements.observation != nil }
+
+    func screenReaderDidChange() {
+        announcements.commandStarted = nil
+        announcements.observation = ScreenReader.shared.isRunning ? observeShellMarks() : nil
+    }
+
+    /// The source of "a command started / ended"; see TRUST above. Events arrive on
+    /// SwiftTerm's private queue, hence the hop.
+    private func observeShellMarks() -> TerminalOscObservation {
+        view.observeOscEvents(codes: [133]) { [weak self] event in
             let time = ProcessInfo.processInfo.systemUptime
             DispatchQueue.main.async { self?.shellMark(event.payload, at: time) }
         }

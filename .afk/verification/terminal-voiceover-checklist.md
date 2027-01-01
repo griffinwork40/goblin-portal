@@ -11,7 +11,9 @@ Control-Option. Write down what you heard next to any step that fails.
 
 - [ ] Click the terminal. VoiceOver says "Terminal", the folder's name, and a text area.
 - [ ] Type `echo hello there`. Each key is spoken once, not twice.
-- [ ] Press Return. "hello there" is read once, and the rest of the screen is not re-read.
+- [ ] Press Return. "hello there" is read once, and the rest of the screen is not re-read. If you
+      hear it twice, write that down: the app's own reading can be switched off in one line
+      (`TerminalOutputSpeech.speaksNewOutput`).
 - [ ] VO-Up and VO-Down (or your usual line keys) move line by line through earlier output.
 - [ ] Run `printf '漢字 🙂 café\n'`, then read that line character by character. Each
       character is spoken once, and the VoiceOver cursor box sits on the right character.
@@ -31,8 +33,9 @@ These need the shell integration script (see `app/README.md`).
 ## Passwords (1 minute)
 
 - [ ] Run `read -s x` and type a made-up word. The word never appears when you read the
-      terminal. Note whether VoiceOver speaks the keys as you type: macOS controls that, and
-      the app cannot tell VoiceOver that the prompt is a password field.
+      terminal. Note whether VoiceOver speaks the keys as you type. The terminal reports itself
+      as protected content here, but whether VoiceOver acts on that is an open question.
+- [ ] Back at the normal prompt, typed keys are spoken as usual.
 
 ## Keyboard only (3 minutes, no mouse)
 

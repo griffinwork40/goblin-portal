@@ -153,9 +153,10 @@ struct TerminalAXDocument {
         return lineStarts[line] + lines[line].row.unit(forColumn: column)
     }
 
-    /// The line containing `index`. The end of the text belongs to the last line.
+    /// The line containing `index`. The end of the text belongs to the last line. Of several
+    /// lines starting at the same index, the last is the one with the character: the others
+    /// are soft-wrapped rows that were erased and contribute no text, index 0 included.
     func line(forIndex index: Int) -> Int {
-        guard index > 0 else { return 0 }
         var low = 0, high = lineStarts.count
         while low < high {
             let middle = (low + high) / 2
@@ -169,6 +170,17 @@ struct TerminalAXDocument {
         guard lines.indices.contains(line) else { return nil }
         let end = line + 1 < lines.count ? lineStarts[line + 1] : length
         return NSRange(location: lineStarts[line], length: end - lineStarts[line])
+    }
+
+    /// The whole character at `index`, or nil when there is none. Never part of a surrogate
+    /// pair or of a combined character; a line's newline is one character.
+    func characterRange(at index: Int) -> NSRange? {
+        guard index >= 0, index < length else { return nil }
+        let line = line(forIndex: index), start = lineStarts[line], row = lines[line].row
+        guard index - start < row.units else { return NSRange(location: index, length: 1) }
+        let cells = row.cells(forUnit: index - start)
+        let first = row.unit(forColumn: cells.lowerBound)
+        return NSRange(location: start + first, length: row.unit(forColumn: cells.upperBound) - first)
     }
 
     /// `range` limited to the text, or nil when it does not start inside it. Clients hold

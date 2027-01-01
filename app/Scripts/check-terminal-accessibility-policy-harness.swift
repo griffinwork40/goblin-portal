@@ -72,6 +72,19 @@ enum Harness {
             && doc.string(in: NSRange(location: NSNotFound, length: 0)) == nil
             && doc.range(forLine: 99) == nil && doc.range(forLine: -1) == nil, "stale ranges")
         check("DOC-VISIBLE", value.substring(with: doc.visibleRange) == "one two three\n漢字 🙂!\n$ ", "\(doc.visibleRange)")
+        // Rows that soft-wrap but were erased contribute nothing, here before an emoji: both
+        // start at index 0, and the character belongs to the last of them.
+        for blanks in 1...2 {
+            let erased = TerminalAXDocument(lines: Array(repeating: line("", wraps: true), count: blanks) + [line("🙂e\u{301}x")],
+                                            cursorLine: blanks, viewportRows: 4, columns: 8)
+            let ranges = (0..<erased.length).map { erased.characterRange(at: $0) }
+            let want = [0, 0, 2, 2, 4].map { NSRange(location: $0, length: $0 == 4 ? 1 : 2) }
+            check("DOC-ERASED-\(blanks)", erased.line(forIndex: 0) == blanks && ranges == want && erased.characterRange(at: 5) == nil
+                && erased.string(in: NSRange(location: 0, length: 2)) == "🙂"
+                && erased.cells(for: NSRange(location: 0, length: 2))?.rows == blanks..<(blanks + 1), "\(erased.line(forIndex: 0)) \(ranges)")
+        }
+        check("DOC-CHARACTER", doc.characterRange(at: 5) == NSRange(location: 5, length: 1)  // a newline
+            && doc.characterRange(at: -1) == nil && doc.characterRange(at: doc.length) == nil, "newline or bounds")
         // Every on-screen character: its cells lead back to it.
         var lost: [Int] = []
         for row in 2..<6 {
@@ -116,6 +129,17 @@ enum Harness {
         check("SAY-ATTENTION", say(.needsAttention, true) == nil
             && say(.needsAttention, false) == "Terminal in demo: Needs attention.", "attention")
         check("SAY-SHELL", say(.shellEnded, true)?.hasPrefix("Shell ended.") == true, "shell end")
+        var lookups = 0
+        func folder() -> String { lookups += 1; return "demo" }
+        for current in [true, false] {
+            _ = TerminalAnnouncementPolicy.text(for: .commandFinished(exitCode: 0, seconds: 1), isCurrentPane: current, place: folder())
+        }
+        _ = TerminalAnnouncementPolicy.text(for: .commandFinished(exitCode: 1, seconds: 1), isCurrentPane: true, place: folder())
+        check("SAY-LOOKUP", lookups == 0, "\(lookups) folder lookups for messages that do not name it")
+        check("SPEAK-ALLOWED", TerminalOutputSpeech.speaksNewOutput
+            && TerminalOutputSpeech.isAllowed(screenReaderRunning: true, isFocusedPane: true)
+            && !TerminalOutputSpeech.isAllowed(screenReaderRunning: false, isFocusedPane: true)
+            && !TerminalOutputSpeech.isAllowed(screenReaderRunning: true, isFocusedPane: false), "who hears new output")
         check("SAY-FLOOR", TerminalAnnouncementPolicy.longCommand == CommandOutcome.longRunningThreshold,
               "differs from CommandOutcome.longRunningThreshold")
     }

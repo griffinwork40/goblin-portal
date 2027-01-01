@@ -19,7 +19,13 @@ nonisolated(unsafe) private var lastDocumentResponderKey: UInt8 = 0
 extension SpaceViewController {
     @objc func switchFocusBetweenSidebarAndDocument(_ sender: Any?) {
         guard let window = view.window else { return }
-        if isDescendant(window.firstResponder, of: fileTree.view) {
+        // `fileTree.view` is the whole sidebar: filter field, tree, Source Control and, while a
+        // text field is being edited, the field editor inside it. Hiding the sidebar while it
+        // has the keyboard leaves the keyboard nowhere; the way on is then the document too,
+        // not the sidebar that was just hidden.
+        let isHidden = splitViewItems.first?.isCollapsed == true
+        if isDescendant(window.firstResponder, of: fileTree.view)
+            || (isHidden && !isDescendant(window.firstResponder, of: documentArea.view)) {
             focusDocument(in: window)
         } else {
             focusSidebar(in: window)
@@ -41,7 +47,13 @@ extension SpaceViewController {
         let showsSourceControl = currentSidebarActivity == .scm
         let list: NSOutlineView = showsSourceControl ? sourceControlPanel.outlineView : fileTree.outlineView
         // Section headers in Source Control are strings, not files.
-        let firstRow = (0..<list.numberOfRows).first { !(list.item(atRow: $0) is String) }
+        func firstFile() -> Int? { (0..<list.numberOfRows).first { !(list.item(atRow: $0) is String) } }
+        if showsSourceControl, firstFile() == nil {
+            // Headers cannot be selected, so closed sections would be out of the keyboard's
+            // reach. They start closed when the first status had no changes.
+            list.expandItem(nil, expandChildren: true)
+        }
+        let firstRow = firstFile()
         guard let firstRow else {
             window.makeFirstResponder(showsSourceControl ? sourceControlPanel.commitField
                                                          : fileTree.filterField)

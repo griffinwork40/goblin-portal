@@ -53,6 +53,9 @@ mutant $T 's/if lineStarts\[middle\] <= index/if lineStarts[middle] < index/' DO
 mutant $T 's/range.location <= length else/range.location <= Int.max else/' DOC-STALE
 mutant $T 's/return previousStart\.\.<end/return max(oldest, liveTop - history)..<end/' WINDOW-STEADY
 mutant $T 's/previousStart >= liveTop - history - slack/previousStart >= 0/' WINDOW-BOUND
+mutant $T 's/func line(forIndex index: Int) -> Int {/& if index == 0 { return 0 };/' DOC-ERASED-1
+mutant $A 's/speaksNewOutput = true/speaksNewOutput = false/' SPEAK-ALLOWED
+mutant $A 's/        let text: String$/        let place = place(); _ = place; let text: String/; s/(place())/(place)/' SAY-LOOKUP
 mutant $A 's/where seconds >= longCommand/where seconds >= 0/' SAY-QUICK
 mutant $A 's/if code == 130 \&\& isCurrentPane { return nil }//' SAY-CTRL-C
 mutant $A 's/longCommand: TimeInterval = 10/longCommand: TimeInterval = 9.95/' SAY-FLOOR

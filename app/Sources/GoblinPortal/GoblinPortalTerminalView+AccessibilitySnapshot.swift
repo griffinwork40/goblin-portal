@@ -34,8 +34,10 @@ struct TerminalAXCache {
 extension GoblinPortalTerminalView {
     func captureAccessibilityDocument(
         cache: inout TerminalAXCache
-    ) -> (document: TerminalAXDocument, selection: NSRange?, isBlockSelection: Bool) {
+    ) -> (document: TerminalAXDocument, selection: NSRange?, blockText: String?) {
         let terminal = getTerminal()
+        // Only the reference is taken here; whether anything is selected, and where, is read
+        // with the text, inside the lock.
         let service = accessibilitySelectionService
         return terminal.terminalLock.withLock {
             let buffer = terminal.buffer
@@ -79,10 +81,10 @@ extension GoblinPortalTerminalView {
                 cursorLine: trimmed + liveTop + cursor.y - window.lowerBound,
                 cursorColumn: cursor.x, viewportTop: trimmed + buffer.yDisp - window.lowerBound,
                 viewportRows: terminal.rows, columns: terminal.cols, isAlternate: alternate)
-            guard let service, service.active else { return (document, nil, false) }
+            guard let service, service.active else { return (document, nil, nil) }
             let offset = trimmed - window.lowerBound
             return (document, Self.selectedRange(service, in: document, rowOffset: offset),
-                    service.isBlock)
+                    service.isBlock ? service.getSelectedText() : nil)
         }
     }
 
@@ -130,8 +132,7 @@ extension GoblinPortalTerminalView {
     /// `selectedRange()` packs row and column into one ambiguous number. Reflection reads
     /// it without a vendor patch; if it is ever renamed this returns nil, the selection
     /// reads as empty, and the gate's selection case fails.
-    private var accessibilitySelectionService: SelectionService? {
-        guard selectionActive else { return nil }
+    var accessibilitySelectionService: SelectionService? {
         var mirror: Mirror? = Mirror(reflecting: self)
         while let current = mirror {
             for child in current.children where child.label == "selection" {

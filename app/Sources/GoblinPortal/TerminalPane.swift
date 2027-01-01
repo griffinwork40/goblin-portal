@@ -102,7 +102,7 @@ final class TerminalPane: NSObject, @preconcurrency LocalProcessTerminalViewDele
         // override rather than a delegate slot.
         view.bellDelegate = self
         registerNotifications() // Install before the shell can emit its first OSC.
-        observeCommandsForAnnouncements()
+        ScreenReader.shared.add(self)  // +Accessibility.swift
         view.autoresizingMask = [.width, .height]
         apply(config: config)
     }

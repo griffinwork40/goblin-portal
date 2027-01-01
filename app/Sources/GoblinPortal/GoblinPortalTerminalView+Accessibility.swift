@@ -27,11 +27,43 @@ extension GoblinPortalTerminalView {
         [textElement] + (super.accessibilityChildren() ?? [])
     }
 
+    /// AppKit's window-level hit test starts at the deepest view, which is SwiftTerm's Metal
+    /// surface, and answers with its nearest exposed ancestor: the window. Naming the text
+    /// element as the parent of such bare drawing surfaces leads it to the text instead,
+    /// without touching how the mouse is routed. The find bar has subviews and is left alone.
+    override func didAddSubview(_ subview: NSView) {
+        super.didAddSubview(subview)
+        if !subview.isAccessibilityElement(), subview.subviews.isEmpty {
+            subview.setAccessibilityParent(textElement)
+        }
+    }
+
     override func accessibilityHitTest(_ point: NSPoint) -> Any? {
-        // No subview of its own (the find bar, say) under the pointer: it is the text.
-        guard let hit = super.accessibilityHitTest(point) as AnyObject?,
-              hit !== self, !(hit is TerminalClipView) else { return textElement }
+        nonisolated(unsafe) var inside = false
+        MainActor.assumeIsolated { inside = localPoint(fromScreen: point) != nil }
+        guard inside else { return nil }
+        // Something of its own under the pointer (the find bar, say), or else the text. AppKit
+        // answers with this view or an ancestor when no subview claims the point.
+        guard let hit = super.accessibilityHitTest(point) as AnyObject?, !(hit is NSWindow) else { return textElement }
+        if let view = hit as? NSView, view === self || !view.isDescendant(of: self) { return textElement }
         return hit
+    }
+
+    /// `point` in this view, or nil when it is outside it.
+    func localPoint(fromScreen point: NSPoint) -> NSPoint? {
+        guard let window else { return nil }
+        let local = convert(window.convertPoint(fromScreen: point), from: nil)
+        return bounds.contains(local) ? local : nil
+    }
+
+    /// Echo off with line editing on: how `sudo`, `ssh` and `read -s` ask for a secret. Shell
+    /// line editors (zsh, bash, fish) also turn echo off, but turn line mode off with it, so a
+    /// prompt does not match. A program on the far side of ssh, or inside tmux, cannot be seen.
+    var isTypingHidden: Bool {
+        guard let process, process.running else { return false }
+        var mode = termios()
+        guard tcgetattr(process.childfd, &mode) == 0 else { return false }
+        return mode.c_lflag & tcflag_t(ECHO) == 0 && mode.c_lflag & tcflag_t(ICANON) != 0
     }
 
     /// Asked of the first responder, which is this view when the terminal has focus.
