@@ -16,7 +16,7 @@ command -v swiftc >/dev/null 2>&1 || { echo "error: swiftc not found" >&2; exit 
 command -v python3 >/dev/null 2>&1 || { echo "error: python3 not found" >&2; exit 2; }
 
 SRC=Sources/GoblinPortal
-FILES=(StepsPanelPolicy StepsPanelLayout StepMark CommandStep CommandStepWording StepActivityPolicy
+FILES=(StepsPanelPolicy StepsPromptPolicy StepsPanelLayout StepMark CommandStep CommandStepWording StepActivityPolicy
        ThemeContrast ThemeValues ThemeValues+CommunityPresets)
 WORK="$(mktemp -d)" || exit 2
 trap 'rm -rf "$WORK"' EXIT
@@ -33,15 +33,36 @@ compile() {  # <dir>
     return 2
 }
 
+# Steps stay in memory: the panel's files may store one on/off key and nothing else. The
+# two statements that do are exempt word for word; a file that cannot be read fails.
+memory_only() {  # <file>...
+    python3 - "$@" <<'PY'
+import re, sys
+allowed = {"get { UserDefaults.standard.bool(forKey: key) }",
+           "set { UserDefaults.standard.set(newValue, forKey: key) }"}
+stores = re.compile(r"UserDefaults|FileManager|FileHandle|\.write\(|Codable|Encodable|NSLog|os_log|Logger\(|print\(|dump\(|fputs|@AppStorage")
+found, seen = [], set()
+try:
+    for path in sys.argv[1:]:
+        for number, text in enumerate(open(path, encoding="utf-8"), 1):
+            code = text.strip()
+            if code.startswith("//"): continue
+            if code in allowed and code not in seen: seen.add(code); continue
+            if stores.search(code): found.append(f"{path.split('/')[-1]}:{number} {code}")
+except (OSError, UnicodeError) as error:
+    found.append(f"not scanned: {error}")
+if seen != allowed: found.append("the on/off setting is not where it is expected")
+print("  FAIL MEMORY-ONLY: " + " | ".join(found) if found else "  ok   MEMORY-ONLY")
+sys.exit(bool(found))
+PY
+}
+
 if [[ "${1:-}" != --falsify ]]; then
     prepare "$WORK/a" && compile "$WORK/a" || exit 2
     "$WORK/a/run" Resources; status=$?
     [[ $status == 0 || $status == 1 ]] || { echo "error: harness exit $status" >&2; exit 2; }
-    # Steps stay in memory: the panel's files may store one on/off key and nothing else.
-    stored="$(grep -vE '^[[:space:]]*//' $SRC/StepsPanel*.swift $SRC/SpaceViewController+StepsPanel.swift \
-        | grep -E 'UserDefaults|FileManager|\.write\(to|Codable|NSLog|os_log|Logger\(|print\(' \
-        | grep -vE 'UserDefaults\.standard\.(bool\(forKey: key\)|set\(newValue, forKey: key\))')"
-    if [[ -n "$stored" ]]; then echo "  FAIL MEMORY-ONLY: $stored"; status=1; else echo "  ok   MEMORY-ONLY"; fi
+    memory_only $SRC/StepsPanel*.swift $SRC/StepsPromptPolicy.swift $SRC/StepsSetupView.swift \
+        $SRC/SpaceViewController+StepsPanel.swift || status=1
     exit $status
 fi
 
@@ -54,7 +75,12 @@ MUTANTS=(
   'unseen-allowed@StepsPanelPolicy@PROMPT@|| StepText.visible(text) != text@'
   'folder-not-mentioned@StepsPanelPolicy@FOLDER@!samePlace(ran, current)@false'
   'wrong-setup-line@StepsPanelPolicy@SETUP@source "$GOBLIN_PORTAL_INTEGRATION_BASH""#@source "$GOBLIN_PORTAL_INTEGRATION""#'
-  'ready-while-running@StepsPanelPolicy@STATE@guard last.isRunning else@guard false else'
+  'finished-while-running@StepsPanelPolicy@STATE@guard last.isRunning else@guard false else'
+  'waiting-without-evidence@StepsPanelPolicy@STATE@waiting ? Self.waiting : nil@Self.waiting'
+  'password-question-accepted@StepsPromptPolicy@EVIDENCE@!mode.canonical, @'
+  'guard-dropped@StepsPromptPolicy@EVIDENCE@!shellClosed, guardAllows,@!shellClosed,'
+  'running-step-dropped@StepsPromptPolicy@EVIDENCE@lineEditorIsReading && !stepRunning@lineEditorIsReading'
+  'code-127-has-a-verdict@StepsPanelPolicy@SHAPE@        case .ended: self = .ended@        case .ended(127): self = .interrupted\n        case .ended: self = .ended'
   'shared-shape@StepsPanelPolicy@SHAPE@case .ended: self = .ended@case .ended: self = .finished'
   'terminal-crushed@StepsPanelLayout@PLACEMENT@width - side >= minimumTerminalWidth@width >= minimumTerminalWidth'
   'theme-grey-kept@StepsPanelLayout@CONTRAST@mainRatio = 7.0@mainRatio = 4.0'
@@ -78,5 +104,14 @@ PY
     else echo "  ENV    $name exit $status" >&2; exit 2; fi
     rm -rf "$dir"
 done
-echo "falsify: ${#MUTANTS[@]} run"
+# The scan itself: a missing file, and a store beside an allowed statement, must both fail.
+cp "$SRC/SpaceViewController+StepsPanel.swift" "$WORK/scan.swift"
+memory_only "$WORK/scan.swift" >/dev/null || { echo "  ENV    the scan fails on shipped source" >&2; exit 2; }
+if memory_only "$WORK/scan.swift" "$WORK/absent.swift" >/dev/null 2>&1; then echo "  MISSED scan-error"; missed=1
+else echo "  caught scan-error -> MEMORY-ONLY"; fi
+sed 's/set { UserDefaults.standard.set(newValue, forKey: key) }/&; UserDefaults.standard.set(1, forKey: "x")/' \
+    "$WORK/scan.swift" >"$WORK/scan2.swift"
+if memory_only "$WORK/scan2.swift" >/dev/null 2>&1; then echo "  MISSED second-store"; missed=1
+else echo "  caught second-store -> MEMORY-ONLY"; fi
+echo "falsify: $((${#MUTANTS[@]} + 2)) run"
 exit $missed

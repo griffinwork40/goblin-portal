@@ -34,8 +34,10 @@ func refused(_ step: CommandStep, saying word: String) -> String? {
     guard case .refused(let why) = P.promptText(step) else { return "allowed: \(P.promptText(step))" }
     return holds(why.contains(word), "reason '\(why)' lacks '\(word)'")
 }
-func line(_ last: CommandStep?, _ activity: StepActivity? = nil, closed: Bool = false, at s: Double = 12) -> P.StateLine {
-    P.stateLine(last: last, activity: activity, shellClosed: closed, now: start.addingTimeInterval(s), home: home)
+func line(_ last: CommandStep?, _ activity: StepActivity? = nil, waiting: Bool = false, closed: Bool = false,
+          doubtful: Bool = false, at s: Double = 12) -> P.StateLine {
+    P.stateLine(last: last, activity: activity, waiting: waiting, shellClosed: closed, mayHaveEnded: doubtful,
+                now: start.addingTimeInterval(s), home: home)
 }
 
 let log = CommandStepLog()
@@ -57,7 +59,9 @@ check("ROW", [
 check("SPOKEN", [
     same(P.spokenName(npm, home: home), "npm install, finished, 41 seconds, in Downloads"),
     same(P.spokenName(step("nope", code: 127, after: 1), home: home),
-         "nope, stopped with an error. Code 127: the command wasn't found, 1 second, in Downloads"),
+         "nope, ended with code 127. That usually means the command wasn't found, 1 second, in Downloads"),
+    same(P.spokenName(step(String(repeating: "x", count: 900)), home: home).prefix { $0 == "x" }.count, 900),
+    holds(P.spokenName(step("ab", truncated: true), home: home).hasPrefix("ab (cut short), "), "a cut must be spoken"),
     same(P.spokenDuration(3661), "1 hour 1 minute"), same(P.spokenDuration(62), "1 minute 2 seconds"),
     same(P.duration(0.2), "under 1 s"), same(P.duration(72), "1 min 12 s"), same(P.duration(3700), "1 h 1 min")])
 
@@ -68,14 +72,36 @@ check("STATE", [
          ["What you type is hidden right now. That's normal when it's asking for a password.", "in Downloads"]),
     same(line(step("x"), .quiet(minutes: 2)).details.first,
          "No new output for 2 min. It may be working or waiting for you."),
-    same(line(npm), .init(shape: .finished, headline: "Finished",
-                          details: ["Ready. Type or paste in the terminal.", "Ran in Downloads"])),
-    same(line(step("x", code: 3)).headline, "Ended with code 3"),
-    same(line(npm, closed: true).details.first, "The shell has closed.")])
-let states: [CommandStep.State] = [.running, .ended(code: 0), .ended(code: 1), .ended(code: 127),
-                                   .ended(code: 146), .endedWithoutCode, .interrupted]
+    // Nothing about the terminal now unless the shell is known to be waiting.
+    same(line(npm), .init(shape: .finished, headline: "Last command: finished", details: [])),
+    same(line(npm, waiting: true).details, ["The shell is waiting for you to type."]),
+    same(line(step("x", code: 3)).headline, "Last command: ended with code 3"),
+    same(line(npm, closed: true).details, ["The shell has closed."]),
+    same(line(step("x"), .working, doubtful: true).headline, "May have ended")])
+
+func evidence(_ change: (inout StepsPromptEvidence) -> Void = { _ in }) -> StepsPromptEvidence {
+    var e = StepsPromptEvidence(guardAllows: true, shellInFront: true, shellIsAlone: true,
+        mode: TerminalInputMode(echo: false, canonical: false), bracketedPaste: true, shell: "zsh")
+    change(&e)
+    return e
+}
+let missing: [(String, (inout StepsPromptEvidence) -> Void)] = [
+    ("guard", { $0.guardAllows = false }), ("another program", { $0.shellInFront = false }),
+    ("a helper", { $0.shellIsAlone = false }), ("no mode", { $0.mode = nil }),
+    ("whole-line input", { $0.mode?.canonical = true }), ("echo on", { $0.mode?.echo = true }),
+    ("zsh without bracketed paste", { $0.bracketedPaste = false }),
+    ("a running step", { $0.stepRunning = true }), ("closed", { $0.shellClosed = true })]
+check("EVIDENCE", [
+    holds(evidence().isWaiting && evidence().refusal == nil, "a plain prompt is refused"),
+    holds(evidence { $0.shell = "bash"; $0.bracketedPaste = false }.isWaiting, "bash 3.2 is refused"),
+    holds(!StepsPromptEvidence().isWaiting, "no evidence at all is accepted")]
+    + missing.map { name, change in
+        holds(!evidence(change).isWaiting && evidence(change).refusal?.isEmpty == false, "accepted: \(name)") })
+
+let states: [CommandStep.State] = [.running, .ended(code: 0), .ended(code: 1), .endedWithoutCode, .interrupted]
 check("SHAPE", [
     same(Set(states.map { StepShape($0).rawValue }).count, states.count),
+    same(Set([1, 126, 127, 130, 146].map { StepShape(.ended(code: $0)) }), [.ended]),  // no code proves why
     same(Set([line(step("x"), .working), line(step("x"), .hiddenTyping), line(step("x"), .quiet(minutes: 2))]
         .map(\.shape.rawValue)).count, 3)])
 
@@ -97,6 +123,7 @@ check("FOLDER", [
     same(P.folderWarning(npm, current: home, home: home),
          "This ran in ~/Downloads. The terminal is now in ~."),
     same(P.folderWarning(npm, current: nil, home: home), nil),
+    holds((P.folderWarning(npm, current: "/" + String(repeating: "deep/", count: 200), home: home) ?? "").count < 220, "too long"),
     same(P.folderWarning(step("x", directory: "/tmp"), current: "/private/tmp", home: home), nil)])
 
 func script(_ shell: String) -> String {
@@ -104,9 +131,10 @@ func script(_ shell: String) -> String {
 }
 check("SETUP", ["zsh", "bash", "fish"].flatMap { shell -> [String?] in
     guard let line = P.setup(shell: shell).line else { return ["\(shell) has no line"] }
-    return [holds(script(shell).contains("#     " + line + "\n"), "\(shell) line is not the one in its script")]
+    let open = P.setup(shell: shell).openFile ?? ""
+    return [holds(open.contains("touch ") && open.contains("; open -e "), "\(shell): \(open)"), holds(script(shell).contains("#     " + line + "\n"), "\(shell) line is not the one in its script")]
 } + [same(P.setup(shell: "ksh").line, nil),
-     holds(P.setup(shell: "bash").explanation.contains("~/.bash_profile"), "login bash reads ~/.bash_profile")])
+     holds(P.setup(shell: "bash").openFile?.contains("~/.bash_profile ~/.bash_login ~/.profile") == true, "the order bash reads them")])
 
 typealias L = StepsPanelPlacement
 var crush: [String?] = []

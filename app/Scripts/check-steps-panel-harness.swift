@@ -3,7 +3,8 @@
 //  Cases for check-steps-panel.sh: a real Space window, real TerminalPanes and a real zsh
 //  whose HOME is a temporary folder. Linked against the app's own objects.
 //  Arguments: <home with integration> <home without> [folder for pictures]
-//  The first failed case ends the run (exit 1): later ones build on it.
+//  What the shell is doing (prompts, passwords, startup files) is in
+//  check-steps-panel-prompt.swift. The first failed case ends the run (exit 1): later ones build on it.
 //
 
 import AppKit
@@ -12,7 +13,9 @@ import SwiftTerm
 
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
+app.finishLaunching()  // without it the process answers no accessibility client
 let args = CommandLine.arguments
+typealias P = StepsPanelPolicy
 
 @MainActor func pump(_ seconds: Double, until done: @MainActor () -> Bool = { false }) {
     let deadline = Date().addingTimeInterval(seconds)
@@ -48,6 +51,11 @@ extension TerminalPane {
         guard screen.contains("ready%") else { env("no prompt: \(screen.suffix(200))") }
         pump(0.2)
     }
+    /// Waits for text that was not typed (the echoed command line may contain it).
+    func wait(for text: String, _ seconds: Double = 6) {
+        pump(seconds) { self.screen.contains(text) }
+        guard screen.contains(text) else { env("no '\(text)': \(screen.suffix(200))") }
+    }
     var screen: String { String(decoding: view.getTerminal().getBufferAsData(), as: UTF8.self) }
     var hasListener: Bool { steps.log.onChange != nil || steps.onActivityChange != nil }
 }
@@ -55,6 +63,20 @@ extension TerminalPane {
     guard let pane = space.addTerminalDocument() as? TerminalPane else { env("no terminal") }
     pane.ready()
     return pane
+}
+/// What an assistive client is given, asked for the way a client asks (AXUIElement, on this
+/// process only). AppKit's own answers in-process are not the same: NSTableView swaps its
+/// rows for private ones.
+/// `inside`: only what is in the element with this name.
+@MainActor func spokenTree(_ element: AXUIElement, inside: String? = nil) -> [(role: String, name: String)] {
+    func get(_ name: String) -> AnyObject? {
+        var value: CFTypeRef?
+        return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
+    }
+    let name = get("AXDescription") as? String ?? "", value = get("AXValue") as? String ?? ""
+    let children = get("AXChildren") as? [AXUIElement] ?? []
+    if let inside, name != inside { return children.flatMap { spokenTree($0, inside: inside) } }
+    return [(get("AXRole") as? String ?? "", name.isEmpty ? value : name)] + children.flatMap { spokenTree($0) }
 }
 @MainActor func press(_ code: UInt16, _ characters: String, shift: Bool = false, in window: NSWindow) {
     let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: shift ? .shift : [],
@@ -109,10 +131,15 @@ MainActor.assumeIsolated {
     barePane.send(text: "true\r")
     pump(0.6)
     check("EMPTY", barePanel.view.showsSetup && barePanel.view.headline.stringValue == "No steps yet"
-          && barePanel.view.setupText.stringValue.contains("~/.zshrc"), barePanel.view.setupText.stringValue)
-    barePanel.view.copyLineButton.performClick(nil)
-    check("EMPTY-COPY", clipboard.string(forType: .string) == StepsPanelPolicy.setup(shell: "zsh").line,
-          clipboard.string(forType: .string) ?? "nothing")
+          && barePanel.view.setup.openFile.stringValue.contains("~/.zshrc"), barePanel.view.setup.explanation.stringValue)
+    let wanted = StepsPanelPolicy.setup(shell: "zsh")
+    barePanel.view.setup.copyOpenFile.performClick(nil)
+    let copiedFirst = clipboard.string(forType: .string)
+    barePanel.view.setup.copyLine.performClick(nil)
+    check("EMPTY-COPY", copiedFirst == wanted.openFile && clipboard.string(forType: .string) == wanted.line,
+          "\(copiedFirst ?? "nothing"), \(clipboard.string(forType: .string) ?? "nothing")")
+    let setupStops = barePanel.view.stops.count
+    check("EMPTY-KEYBOARD", setupStops == 2, "\(setupStops) stops")
     picture(bare.space.documentArea.view, "empty")
     bare.close()
 
@@ -123,7 +150,7 @@ MainActor.assumeIsolated {
     check("REMEMBERED", svc.stepsPanel != nil, "a new window did not open the panel")
     let first = pane(svc), panel = svc.stepsPanel!
     panel.pasteboard = clipboard
-    @MainActor func titles() -> [String] { panel.rows.map(StepsPanelPolicy.title) }
+    @MainActor func titles() -> [String] { panel.rows.map { P.title($0) } }
     @MainActor func cell(_ row: Int) -> StepsCellView? {
         panel.view.table.view(atColumn: 0, row: row, makeIfNecessary: true) as? StepsCellView
     }
@@ -131,26 +158,31 @@ MainActor.assumeIsolated {
     check("ROWS", titles() == ["nosuchcommand", "false", "true"]
           && panel.rows.map(\.state) == [.ended(code: 127), .ended(code: 1), .ended(code: 0)]
           && panel.view.table.numberOfRows == 3, "\(titles()) \(panel.rows)")
-    check("STATE", panel.view.headline.stringValue == "Stopped with an error. Code 127: the command wasn't found.",
+    check("STATE", panel.view.headline.stringValue == "Last command: ended with code 127. That usually means the command wasn't found.",
           panel.view.headline.stringValue)
-    let spoken = cell(2)?.accessibilityLabel() ?? ""
-    check("ACCESSIBLE-ROW", spoken.hasPrefix("true, finished, under 1 second, in ")
-          && cell(2)?.isAccessibilityElement() == true
-          && cell(2)?.subviews.allSatisfy { !$0.isAccessibilityElement() } == true, spoken)
+    let long = "true " + String(repeating: "x", count: 400)
+    first.run(long)
+    panel.view.layoutSubtreeIfNeeded()
+    let tree = spokenTree(AXUIElementCreateApplication(getpid()), inside: "Steps"), spokenRows = tree.filter { $0.role == "AXRow" }.map(\.name)
+    guard tree.contains(where: { $0.role == "AXTable" }) else { env("no list in the client's tree: \(tree)") }
+    check("ACCESSIBLE-ROWS", spokenRows.count == 4 && spokenRows[0].hasPrefix(long + ", finished, ")
+          && spokenRows[3].hasPrefix("true, finished, under 1 second, in "), "\(spokenRows)")
+    check("ACCESSIBLE-ONCE", tree.filter { $0.name.contains("nosuchcommand") }.count == 1
+          && !tree.contains { ["AXImage", "AXCell", "AXColumn"].contains($0.role) || $0.role == "AXStaticText" && $0.name.isEmpty }, "\(tree)")
 
     first.send(text: "sleep 2\r")
     pump(1.5) { panel.view.headline.stringValue.hasPrefix("Running · 1 s") }
     check("RUNNING", panel.view.headline.stringValue == "Running · 1 s" && panel.clock != nil,
           "\(panel.view.headline.stringValue), clock \(panel.clock != nil)")
     pump(5) { first.steps.log.runningStep == nil }
-    check("CLOCK-STOPS", panel.clock == nil && panel.view.headline.stringValue == "Finished", "clock still running")
+    check("FINISHED", panel.view.headline.stringValue == "Last command: finished", panel.view.headline.stringValue)
 
     // zsh's own `read -s` is "the shell" to the typing guard, so the panel must refuse.
     first.send(text: "read -s answer\r")
     pump(3) { first.steps.activity == .hiddenTyping }
     check("HIDDEN-TYPING", panel.view.detail.stringValue.contains("What you type is hidden"), panel.view.detail.stringValue)
     panel.putAtPrompt(nil)
-    check("BUSY-REFUSED", panel.view.notice.stringValue == StepsPanelPolicy.busy, panel.view.notice.stringValue)
+    check("BUSY-REFUSED", panel.view.notice.stringValue == StepsPromptEvidence.busy && !panel.view.promptButton.isEnabled, panel.view.notice.stringValue)
     first.send(text: "\r")
     pump(3) { first.steps.log.runningStep == nil }
     pump(0.2)
@@ -159,6 +191,7 @@ MainActor.assumeIsolated {
 
     // --- put at prompt -------------------------------------------------------------
     first.run("echo marker-one")
+    pump(1.3)
     let count = panel.rows.count
     panel.putAtPrompt(nil)
     pump(1.2)
@@ -180,19 +213,23 @@ MainActor.assumeIsolated {
     check("COPY", clipboard.string(forType: .string) == "echo marker-one", clipboard.string(forType: .string) ?? "nothing")
     first.run("true")
     check("SELECTION-STAYS", panel.selectedStep?.rawCommand == "echo marker-one", "\(panel.view.table.selectedRow)")
+    panel.view.table.selectRowIndexes([0], byExtendingSelection: false)
+    first.run("false")
+    check("NEWEST-STAYS-CHOSEN", panel.selectedStep?.rawCommand == "true", "\(panel.view.table.selectedRow)")
+    panel.view.table.selectRowIndexes([4], byExtendingSelection: false)
 
     // --- keyboard -------------------------------------------------------------------
     svc.focusStepsPanel(nil)
     let view = panel.view, win = window.window!
     check("KEYBOARD-IN", win.firstResponder === view.table)
     press(125, "\u{F701}", in: win)
-    check("KEYBOARD-ARROW", view.table.selectedRow == 4, "row \(view.table.selectedRow)")
+    check("KEYBOARD-ARROW", view.table.selectedRow == 5, "row \(view.table.selectedRow)")
     press(48, "\t", in: win)
     let onPrompt = win.firstResponder === view.promptButton
     press(48, "\t", in: win)
     check("KEYBOARD-TAB", onPrompt && win.firstResponder === view.copyButton)
     press(49, " ", in: win)
-    check("KEYBOARD-SPACE", view.notice.stringValue == "Copied", view.notice.stringValue)
+    check("KEYBOARD-SPACE", view.notice.stringValue.hasPrefix("Copied"), view.notice.stringValue)
     press(48, "\t", in: win)
     check("KEYBOARD-OUT", win.firstResponder === first.view, "Tab past the end stayed in the panel")
     svc.focusStepsPanel(nil)
@@ -226,6 +263,7 @@ MainActor.assumeIsolated {
     if case .below = panel.placement {} else { check("FOLDS", false, "\(panel.placement) at 200% text") }
     panel.zoom = 1
     svc.documentArea.viewDidLayout()
+    svc.focusStepsPanel(nil)
     win.setContentSize(NSSize(width: 480, height: 240))
     pump(0.3)
     check("FOLDS", first.view.frame.height >= 100 && win.firstResponder === first.view,
@@ -233,6 +271,8 @@ MainActor.assumeIsolated {
     picture(svc.documentArea.view, "smallest")
     win.setContentSize(NSSize(width: 1100, height: 640))
     pump(0.3)
+
+    layoutCases(window, first)
 
     // --- panes ----------------------------------------------------------------------
     first.documentDidBecomeActive()
@@ -274,12 +314,19 @@ MainActor.assumeIsolated {
           && view.table.window == nil && win.firstResponder is GoblinPortalTerminalView, "something is left behind")
     svc.toggleStepsPanel(nil)
     weak var second = svc.stepsPanel
+    first.documentDidBecomeActive()
     first.send(text: "sleep 30\r")
-    pump(0.5)
+    pump(3) { first.steps.log.runningStep != nil }
+    pump(1.2)
+    let ticking = svc.stepsPanel?.clock
+    check("LIVE-BEFORE-CLOSE", ticking?.isValid == true && svc.stepsPanel?.pane === first && first.hasListener
+          && svc.stepsPanel?.view.headline.stringValue.hasPrefix("Running") == true, "nothing to close")
     window.close()
+    check("CLOCK-STOPS", ticking?.isValid == false, "the clock outlived the window")
     check("WINDOW-CLOSE", svc.stepsPanel == nil && !first.hasListener, "the panel outlived its window")
     pump(1.2) { second == nil }
     check("PANEL-FREED", second == nil, "a closed panel is still alive")
+    promptCases(config)
     print("all steps-panel cases passed")
     cleanUp()
     exit(0)

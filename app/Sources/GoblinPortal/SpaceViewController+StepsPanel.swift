@@ -23,18 +23,46 @@ extension SpaceViewController {
     var stepsPanel: StepsPanelController? { documentArea.stepsPanel }
 
     /// View > Show Steps.
-    @objc func toggleStepsPanel(_ sender: Any?) { setStepsPanelPreference(!StepsPanelPreference.isOn) }
+    @objc func toggleStepsPanel(_ sender: Any?) {
+        setStepsPanelPreference(!StepsPanelPreference.isOn)
+        if stepsPanel?.placement == StepsPanelPlacement.none { explainNoRoom() }
+    }
 
-    /// View > Go to Steps. Opens the panel if needed; from inside it, goes back.
+    /// View > Go to Steps. Opens the panel if needed; from inside it, goes back to
+    /// whatever had the keyboard, a file tab included.
     @objc func focusStepsPanel(_ sender: Any?) {
-        if let panel = stepsPanel, panel.hasKeyboardFocus {
-            panel.pane?.documentDidBecomeActive()
-            return
-        }
+        if stepsPanel?.hasKeyboardFocus == true { returnFocusFromStepsPanel(); return }
         if !StepsPanelPreference.isOn { setStepsPanelPreference(true) }
         view.layoutSubtreeIfNeeded()
+        updateStepsPanelPane()  // and remember where the keyboard is now
         stepsPanel?.view.layoutSubtreeIfNeeded()
-        if stepsPanel?.takeKeyboardFocus() != true { NSSound.beep() }
+        if stepsPanel?.takeKeyboardFocus() == true { return }
+        switch stepsPanel?.placement {
+        case StepsPanelPlacement.none?, .stateOnly?: explainNoRoom()
+        default: NSSound.beep()  // a shell without steps: nothing there to press
+        }
+    }
+
+    private func explainNoRoom() {
+        guard let window = view.window else { return }
+        let alert = NSAlert()
+        alert.messageText = "There isn't enough room for the steps list here."
+        alert.informativeText = "Make the window larger, then choose View > Go to Steps again."
+        alert.beginSheetModal(for: window)
+    }
+
+    /// The menu says what the window shows, not only what was chosen.
+    func validateStepsItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
+        guard let item = item as? NSMenuItem else { return true }
+        let isFocus = item.action == #selector(focusStepsPanel(_:))
+        let name = isFocus ? "Go to Steps" : "Show Steps"
+        if !isFocus { item.state = StepsPanelPreference.isOn ? .on : .off }
+        switch stepsPanel?.placement {
+        case StepsPanelPlacement.none?: item.title = name + " (Window Too Small)"
+        case .stateOnly? where isFocus: item.title = name + " (Window Too Small)"
+        default: item.title = name
+        }
+        return true
     }
 
     private func setStepsPanelPreference(_ on: Bool) {
@@ -49,7 +77,8 @@ extension SpaceViewController {
         guard StepsPanelPreference.isOn else { closeStepsPanel(); return }
         guard stepsPanel == nil else { return }
         let panel = StepsPanelController(config: config)
-        panel.focusTerminal = { [weak self] pane in self?.bringForward(pane) }
+        panel.bringForward = { [weak self] pane in self?.bringForward(pane) }
+        panel.returnFocus = { [weak self] in self?.returnFocusFromStepsPanel() }
         documentArea.stepsPanel = panel
         updateStepsPanelPane()
     }
@@ -57,16 +86,20 @@ extension SpaceViewController {
     /// Also called when the window closes.
     func closeStepsPanel() {
         guard let panel = stepsPanel else { return }
-        let pane = panel.hasKeyboardFocus ? panel.pane : nil
+        if panel.hasKeyboardFocus { returnFocusFromStepsPanel() }
         panel.stop()
         documentArea.stepsPanel = nil
-        pane?.documentDidBecomeActive()
     }
 
     /// Point the panel at the right pane. Called when focus moves and whenever the tab
     /// chrome is refreshed (tab selected, closed, renamed, shell exited).
     func updateStepsPanelPane() {
         guard let panel = stepsPanel else { return }
+        if let outside = view.window?.firstResponder as? NSView, !outside.isDescendant(of: panel.view) {
+            // A text field types through a shared editor; remember the field itself.
+            let editor = outside as? NSTextView
+            panel.lastOutside = editor?.isFieldEditor == true ? editor?.delegate as? NSView : outside
+        }
         panel.follow(stepsPane(current: panel.pane))
     }
 
@@ -83,6 +116,15 @@ extension SpaceViewController {
         let open = allClosingDocuments.compactMap { $0 as? TerminalPane }
         if let current, open.contains(where: { $0 === current }) { return current }
         return open.last
+    }
+
+    /// Puts the keyboard back without changing tabs.
+    private func returnFocusFromStepsPanel() {
+        guard let panel = stepsPanel, let window = view.window else { return }
+        if let last = panel.lastOutside, last.window === window, !last.isHiddenOrHasHiddenAncestor,
+           window.makeFirstResponder(last) { return }
+        let front = activeDocument.map { [$0] + allSplitDocuments(for: $0) } ?? []
+        (front.first { $0 === panel.pane } ?? activeDocument)?.documentDidBecomeActive()
     }
 
     private func bringForward(_ pane: TerminalPane) {

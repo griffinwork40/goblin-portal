@@ -11,19 +11,13 @@ import AppKit
 @MainActor
 final class StepsPanelView: NSView {
     private let heading = NSTextField.stepsLabel()
-    private let icon = NSImageView()
+    private let icon = StepsIconView()
     let headline = NSTextField.stepsLabel()
     let detail = NSTextField.stepsLabel()
 
     let table = StepsTableView()
     private let scroll = NSScrollView()
-    /// The set-up note scrolls too: large text in a short window must not be cut off.
-    private let setupScroll = NSScrollView()
-    private let setupBox = StepsFlippedView()
-
-    let setupText = NSTextField.stepsLabel()
-    let setupLine = NSTextField.stepsLabel()
-    let copyLineButton: StepsButton
+    let setup: StepsSetupView
 
     let promptButton: StepsButton
     let copyButton: StepsButton
@@ -45,15 +39,13 @@ final class StepsPanelView: NSView {
                                    action: #selector(StepsPanelController.putAtPrompt(_:)))
         copyButton = StepsButton(title: "Copy", target: controller,
                                  action: #selector(StepsPanelController.copyCommand(_:)))
-        copyLineButton = StepsButton(title: "Copy line", target: controller,
-                                     action: #selector(StepsPanelController.copySetupLine(_:)))
+        setup = StepsSetupView(controller: controller)
         super.init(frame: .zero)
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
         setAccessibilityLabel("Steps")
         promptButton.setAccessibilityHelp("Puts the selected step's command at the prompt without running it")
         copyButton.setAccessibilityLabel("Copy command")
-        copyLineButton.setAccessibilityLabel("Copy set-up line")
         heading.stringValue = "Steps"
 
         table.addTableColumn(NSTableColumn(identifier: .init("step")))
@@ -69,16 +61,13 @@ final class StepsPanelView: NSView {
         table.dataSource = controller
         table.delegate = controller
         scroll.documentView = table
-        setupScroll.documentView = setupBox
-        for view in [scroll, setupScroll] {
+        for view in [scroll, setup] {
             view.hasVerticalScroller = true
             view.autohidesScrollers = true
             view.scrollerStyle = .overlay
             view.drawsBackground = false
         }
-        for view in [setupText, setupLine, copyLineButton] as [NSView] { setupBox.addSubview(view) }
-        icon.setAccessibilityElement(false)
-        for view in [heading, icon, headline, detail, scroll, setupScroll,
+        for view in [heading, icon, headline, detail, scroll, setup,
                      promptButton, copyButton, notice] as [NSView] { addSubview(view) }
         apply(style)
     }
@@ -90,13 +79,12 @@ final class StepsPanelView: NSView {
         self.style = style
         heading.font = style.small
         headline.font = style.headline
-        setupLine.font = .monospacedSystemFont(ofSize: style.small.pointSize, weight: .regular)
         for label in [detail, notice] { label.font = style.small }
-        setupText.font = style.body
-        for label in [headline, setupText, setupLine] { label.textColor = style.main }
+        headline.textColor = style.main
         for label in [heading, detail, notice] { label.textColor = style.secondary }
-        for button in [promptButton, copyButton, copyLineButton] { button.style = style }
-        icon.contentTintColor = style.main
+        for button in [promptButton, copyButton] { button.style = style }
+        setup.apply(style)
+        icon.tint = style.main
         icon.image = .stepShape(shape, font: style.headline)
         needsLayout = true
         needsDisplay = true
@@ -115,6 +103,7 @@ final class StepsPanelView: NSView {
     func set(_ label: NSTextField, _ text: String) {
         guard label.stringValue != text else { return }
         label.stringValue = text
+        label.toolTip = text.isEmpty ? nil : text  // the whole of it, if the label is cut
         needsLayout = true
     }
 
@@ -133,55 +122,61 @@ final class StepsPanelView: NSView {
 
     // MARK: - Layout
 
+    /// At least one whole step stays visible. Everything else gives way first: the heading,
+    /// then the explanation down to one line, then the state's details.
+    private var reservedListHeight: CGFloat { 64 * style.textScale }
+
     override func layout() {
         super.layout()
         let margin: CGFloat = 14, width = max(40, bounds.width - 2 * margin)
-        let listed = !isCompact && !showsSetup, setup = !isCompact && showsSetup
-        heading.isHidden = isCompact
+        let listed = !isCompact && !showsSetup
         scroll.isHidden = !listed
         for view in [promptButton, copyButton] { view.isHidden = !listed }
-        setupScroll.isHidden = !setup
-        for view in [setupLine, copyLineButton] as [NSView] { view.isHidden = setupLine.stringValue.isEmpty }
-        notice.isHidden = isCompact
+        setup.isHidden = isCompact || !showsSetup
+        notice.isHidden = isCompact || notice.stringValue.isEmpty
+        detail.isHidden = detail.stringValue.isEmpty
+        heading.isHidden = isCompact || bounds.height < 300 * style.textScale
 
-        func place(_ label: NSTextField, x: CGFloat = margin, _ y: CGFloat, _ width: CGFloat) -> CGFloat {
-            let height = label.height(forWidth: width)
+        func place(_ label: NSTextField, x: CGFloat = margin, _ y: CGFloat, _ width: CGFloat, lines: Int = 4) -> CGFloat {
+            let height = label.height(forWidth: width, lines: lines)
             label.frame = NSRect(x: x, y: y, width: width, height: height)
             return y + height
         }
 
         var y: CGFloat = isCompact ? 6 : 10
-        if !isCompact { y = place(heading, y, width) + 4 }
+        if !heading.isHidden { y = place(heading, y, width) + 4 }
         let side = ceil(style.headline.pointSize * 1.4)
         icon.frame = NSRect(x: margin, y: y, width: side, height: side)
         let textX = margin + side + 6, textWidth = width - side - 6
         y = place(headline, x: textX, y, textWidth) + 2
-        y = place(detail, x: textX, y, textWidth) + 8
-        guard !isCompact else { return }
+        if isCompact {
+            _ = place(detail, x: textX, y, textWidth, lines: max(0, Int((bounds.height - y) / detail.lineHeight)))
+            return
+        }
+        let isStacked = promptButton.fittingWidth + 8 + copyButton.fittingWidth > width
+        let buttons = listed ? (promptButton.fittingHeight + 6) * (isStacked ? 2 : 1) + 2 : 0
+        let spare = bounds.height - 10 - buttons - reservedListHeight - y - 8
+        let oneLine = notice.height(forWidth: width, lines: 1) + 6
+        y = place(detail, x: textX, y, textWidth,
+                  lines: min(4, max(0, Int((spare - oneLine) / detail.lineHeight)))) + 8
 
         // From the bottom up: explanation, then the buttons above it.
         var bottom = bounds.height - 10
-        let noticeHeight = notice.height(forWidth: width)
+        let room = bottom - buttons - reservedListHeight - y - 6
+        let noticeHeight = notice.height(forWidth: width, lines: min(5, max(1, Int(room / notice.lineHeight))))
         notice.frame = NSRect(x: margin, y: bottom - noticeHeight, width: width, height: noticeHeight)
         if noticeHeight > 0 { bottom -= noticeHeight + 6 }
 
         if showsSetup {
-            setupScroll.frame = NSRect(x: 1, y: y, width: bounds.width - 1, height: max(0, bottom - y))
-            var inner = place(setupText, x: margin - 1, 2, width) + 8
-            if !setupLine.isHidden {
-                inner = place(setupLine, x: margin - 1, inner, width) + 8
-                copyLineButton.frame = NSRect(x: margin - 1, y: inner, width: min(width, copyLineButton.fittingWidth),
-                                              height: copyLineButton.fittingHeight)
-                inner = copyLineButton.frame.maxY + 2
-            }
-            setupBox.frame = NSRect(x: 0, y: 0, width: bounds.width - 1, height: inner)
-            notice.frame.origin.y = min(notice.frame.minY, y + inner + 6)  // just under the button
+            setup.frame = NSRect(x: 1, y: y, width: bounds.width - 1, height: max(0, bottom - y))
+            let height = setup.arrange(margin: margin - 1, width: width)
+            notice.frame.origin.y = min(notice.frame.minY, y + height + 6)
             return
         }
         // Side by side when they fit; stacked when large text leaves no room.
         let height = promptButton.fittingHeight
         let first = promptButton.fittingWidth, second = copyButton.fittingWidth
-        if first + 8 + second <= width {
+        if !isStacked {
             promptButton.frame = NSRect(x: margin, y: bottom - height, width: first, height: height)
             copyButton.frame = NSRect(x: margin + first + 8, y: bottom - height, width: second, height: height)
         } else {
@@ -206,13 +201,14 @@ final class StepsPanelView: NSView {
 
     // MARK: - Keyboard
 
-    /// What Tab visits, in order.
-    var stops: [NSView] {
-        let all: [NSView] = showsSetup ? [copyLineButton] : [table, promptButton, copyButton]
-        return all.filter { !$0.isHiddenOrHasHiddenAncestor && ($0 as? NSButton)?.isEnabled != false }
-    }
-}
+    var buttons: [StepsButton] { [promptButton, copyButton, setup.copyOpenFile, setup.copyLine] }
 
-private final class StepsFlippedView: NSView {
-    override var isFlipped: Bool { true }
+    /// What Tab visits, in order. Nothing that cannot be seen.
+    var stops: [NSView] {
+        let all: [NSView] = showsSetup ? [setup.copyOpenFile, setup.copyLine] : [scroll, promptButton, copyButton]
+        return all.filter {
+            !$0.isHiddenOrHasHiddenAncestor && $0.frame.width > 0 && $0.frame.height > 0
+                && ($0 as? NSButton)?.isEnabled != false
+        }.map { $0 === scroll ? table : $0 }
+    }
 }

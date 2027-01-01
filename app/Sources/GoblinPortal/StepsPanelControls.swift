@@ -43,13 +43,18 @@ extension NSTextField {
     static func stepsLabel() -> NSTextField {
         let label = NSTextField(wrappingLabelWithString: "")
         label.isSelectable = false
+        label.cell?.truncatesLastVisibleLine = true
         return label
     }
 
-    func height(forWidth width: CGFloat) -> CGFloat {
+    /// `lines`: at most this many; the label then ends in "…" (`stepsLabel`).
+    func height(forWidth width: CGFloat, lines: Int = .max) -> CGFloat {
         guard !stringValue.isEmpty, let cell else { return 0 }
-        return ceil(cell.cellSize(forBounds: NSRect(x: 0, y: 0, width: width, height: 10_000)).height)
+        let limit = lines == .max ? 10_000 : CGFloat(lines) * lineHeight
+        return min(limit, ceil(cell.cellSize(forBounds: NSRect(x: 0, y: 0, width: width, height: 10_000)).height))
     }
+
+    var lineHeight: CGFloat { font.map { ceil($0.ascender - $0.descender + $0.leading) + 1 } ?? 17 }
 }
 
 /// The step list. Escape, Return and Tab are handled here because NSTableView either
@@ -67,6 +72,30 @@ final class StepsTableView: NSTableView {
 
     override func becomeFirstResponder() -> Bool { redrawRows(); return super.becomeFirstResponder() }
     override func resignFirstResponder() -> Bool { redrawRows(); return super.resignFirstResponder() }
+
+    // What assistive clients are given instead of the system's rows, cells and column:
+    // StepsPanelAccessibility.swift.
+    var spokenSteps: (() -> [(id: Int, name: String)])?
+    var elementsByStep: [Int: StepsRowElement] = [:]
+    override func accessibilityChildren() -> [Any]? { rowElements() }
+    override func accessibilityRows() -> [any NSAccessibilityRow]? { rowElements() }
+    override func accessibilityVisibleRows() -> [any NSAccessibilityRow]? { visibleRowElements() }
+    override func accessibilitySelectedRows() -> [any NSAccessibilityRow]? {
+        rowElements().filter { $0.row == selectedRow }
+    }
+    override func setAccessibilitySelectedRows(_ rows: [any NSAccessibilityRow]?) {
+        (rows?.first as? StepsRowElement)?.setAccessibilitySelected(true)
+    }
+    override func accessibilityColumns() -> [Any]? { [] }
+    override func accessibilityVisibleColumns() -> [Any]? { [] }
+    override func accessibilityHitTest(_ point: NSPoint) -> Any? {
+        // AppKit declares this one nonisolated, and calls it on main like the rest.
+        nonisolated(unsafe) var hit: Any? = self
+        MainActor.assumeIsolated {
+            if let row = rowElements().first(where: { $0.accessibilityFrame().contains(point) }) { hit = row }
+        }
+        return hit
+    }
 
     private func redrawRows() {
         DispatchQueue.main.async { [weak self] in
@@ -90,6 +119,21 @@ enum StepsPanelKey {
     }
 }
 
+/// The icon beside the words. Not an NSImageView: assistive clients meet that view's CELL,
+/// which ignores the view's own setting and announced the tick as "selected".
+final class StepsIconView: NSView {
+    var image: NSImage? { didSet { needsDisplay = true } }
+    var tint = NSColor.labelColor { didSet { needsDisplay = true } }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let image = image?.withSymbolConfiguration(.init(paletteColors: [tint])) else { return }
+        let size = image.size
+        image.draw(in: NSRect(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2,
+                              width: size.width, height: size.height))
+    }
+    override func isAccessibilityElement() -> Bool { false }
+}
+
 final class StepsRowView: NSTableRowView {
     var style: StepsPanelStyle?
 
@@ -109,35 +153,29 @@ final class StepsRowView: NSTableRowView {
     override func drawSelection(in dirtyRect: NSRect) {}  // drawn above, in theme colours
 }
 
-/// One step, and one accessibility element: the cell speaks for its parts.
+/// What a row shows.
 final class StepsCellView: NSTableCellView {
-    private let icon = NSImageView()
+    private let icon = StepsIconView()
     private let title = NSTextField.stepsLabel()
     private let subtitle = NSTextField.stepsLabel()
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        for view in [icon, title, subtitle] as [NSView] {
-            view.setAccessibilityElement(false)
-            addSubview(view)
-        }
-        setAccessibilityElement(true)
-        setAccessibilityRole(.cell)
+        for view in [icon, title, subtitle] as [NSView] { addSubview(view) }
     }
     required init?(coder: NSCoder) { nil }
     override var isFlipped: Bool { true }
 
-    func show(_ step: CommandStep, style: StepsPanelStyle, home: String) {
-        icon.image = .stepShape(StepShape(step.state), font: style.body)
-        icon.contentTintColor = style.main
+    func show(_ step: CommandStep, mayHaveEnded: Bool, style: StepsPanelStyle, home: String) {
+        icon.image = .stepShape(mayHaveEnded ? .unknown : StepShape(step.state), font: style.body)
+        icon.tint = style.main
         title.font = style.command
         title.textColor = style.main
         title.stringValue = StepsPanelPolicy.title(step)
         subtitle.font = style.small
         subtitle.textColor = style.secondary
-        subtitle.stringValue = StepsPanelPolicy.subtitle(step, home: home)
+        subtitle.stringValue = StepsPanelPolicy.subtitle(step, mayHaveEnded: mayHaveEnded, home: home)
         toolTip = step.displayDirectory
-        setAccessibilityLabel(StepsPanelPolicy.spokenName(step, home: home))
         needsLayout = true
     }
 

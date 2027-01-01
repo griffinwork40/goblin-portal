@@ -18,9 +18,9 @@ enum StepShape: String, CaseIterable {
     case hiddenTyping = "eye.slash"
     case quiet = "hourglass"
     case finished = "checkmark.circle"
-    case ended = "exclamationmark.circle"
-    case couldNotRun = "xmark.octagon"
-    case paused = "pause.circle"
+    /// Any code but 0. One neutral shape: 127 or 146 alone does not prove what happened
+    /// (CommandStepWording.swift), so the picture must not say more than the words.
+    case ended = "number.circle"
     case interrupted = "minus.circle"
     case unknown = "questionmark.circle"
 
@@ -28,8 +28,6 @@ enum StepShape: String, CaseIterable {
         switch state {
         case .running: self = .running
         case .ended(0): self = .finished
-        case .ended(126), .ended(127): self = .couldNotRun
-        case .ended(146): self = .paused
         case .ended: self = .ended
         case .endedWithoutCode: self = .unknown
         case .interrupted: self = .interrupted
@@ -52,19 +50,23 @@ enum StepsPanelPolicy {
         var details: [String]
     }
 
+    /// "Last command:" because that is all an ended step proves about the terminal now.
+    /// `waiting` is `StepsPromptEvidence.isWaiting`; without it nothing is claimed.
     /// `shellClosed`: the pane is being kept after its shell exited.
-    static func stateLine(last: CommandStep?, activity: StepActivity?, shellClosed: Bool,
-                          now: Date, home: String) -> StateLine {
-        let next = shellClosed ? "The shell has closed." : "Ready. Type or paste in the terminal."
+    static func stateLine(last: CommandStep?, activity: StepActivity?, waiting: Bool, shellClosed: Bool,
+                          mayHaveEnded: Bool = false, now: Date, home: String) -> StateLine {
+        let next = shellClosed ? closed : waiting ? Self.waiting : nil
         guard let last else {
-            // Without a step we cannot tell a prompt from a busy program, so no "Ready".
-            return StateLine(shape: .nothingYet, headline: "No steps yet",
-                             details: shellClosed ? [next] : [])
+            return StateLine(shape: .nothingYet, headline: "No steps yet", details: [next].compactMap { $0 })
         }
-        let folder = last.directory.map { "in " + folderName($0, home: home) }
         guard last.isRunning else {
-            return StateLine(shape: StepShape(last.state), headline: last.statusText,
-                             details: [next, folder.map { "Ran " + $0 }].compactMap { $0 })
+            return StateLine(shape: StepShape(last.state),
+                             headline: "Last command: " + lowercasingFirst(last.statusText),
+                             details: [next].compactMap { $0 })
+        }
+        if mayHaveEnded {
+            return StateLine(shape: .unknown, headline: doubtful, details: [
+                "The shell is waiting for you to type, but it never said this command was over."])
         }
         let shape: StepShape
         switch activity {
@@ -72,41 +74,54 @@ enum StepsPanelPolicy {
         case .quiet: shape = .quiet
         case .working, nil: shape = .running
         }
+        let folder = last.directory.map { "in " + folderName($0, home: home) }
         return StateLine(shape: shape,
                          headline: "\(last.statusText) · \(duration(last.duration(now: now)))",
                          details: [activity?.text, folder].compactMap { $0 })
     }
+
+    /// True at a continuation prompt too, which "Ready for a command" would not be.
+    static let waiting = "The shell is waiting for you to type."
+    static let closed = "The shell has closed."
+    /// A step that claims to run while the shell's line editor reads: after `exec zsh` no
+    /// end is ever reported (TerminalPane+Steps.swift), and a count would grow for good.
+    static let doubtful = "May have ended"
 
     // MARK: - Rows
 
     /// Long enough for a real one-liner, short enough that one step cannot fill the list.
     static let maximumTitleCharacters = 240
 
-    static func title(_ step: CommandStep) -> String {
+    /// `whole` keeps everything that was recorded: for speech, where "…" says nothing.
+    static func title(_ step: CommandStep, whole: Bool = false) -> String {
         guard let command = step.displayCommand else {
             return step.isWithheld ? "Command hidden" : "Command not recorded"
         }
-        let shown = command.count > maximumTitleCharacters
+        let shown = command.count > maximumTitleCharacters && !whole
             ? command.prefix(maximumTitleCharacters) + "…" : command[...]
         return step.isTruncated ? shown + " (cut short)" : String(shown)
     }
 
     /// "Finished · 41 s · in Downloads". A running step has no time here: the state line
     /// carries it, so rows never need redrawing just because a second passed.
-    static func subtitle(_ step: CommandStep, home: String) -> String {
-        var parts = [withoutFullStop(step.statusText)]
+    static func subtitle(_ step: CommandStep, mayHaveEnded: Bool = false, home: String) -> String {
+        var parts = [mayHaveEnded ? doubtful : withoutFullStop(step.statusText)]
         if !step.isRunning { parts.append(duration(step.duration())) }
         if let directory = step.directory { parts.append("in " + folderName(directory, home: home)) }
         return parts.joined(separator: " · ")
     }
 
     /// "npm install, finished, 41 seconds, in Downloads"
-    static func spokenName(_ step: CommandStep, home: String) -> String {
-        let status = withoutFullStop(step.statusText)
-        var parts = [title(step), status.prefix(1).lowercased() + status.dropFirst()]
+    static func spokenName(_ step: CommandStep, mayHaveEnded: Bool = false, home: String) -> String {
+        let status = mayHaveEnded ? doubtful : withoutFullStop(step.statusText)
+        var parts = [title(step, whole: true), lowercasingFirst(status)]
         if !step.isRunning { parts.append(spokenDuration(step.duration())) }
         if let directory = step.directory { parts.append("in " + folderName(directory, home: home)) }
         return parts.joined(separator: ", ")
+    }
+
+    private static func lowercasingFirst(_ text: String) -> String {
+        text.prefix(1).lowercased() + text.dropFirst()
     }
 
     private static func withoutFullStop(_ text: String) -> String {
@@ -138,10 +153,16 @@ enum StepsPanelPolicy {
         return StepText.visible(name.isEmpty ? path : name)
     }
 
-    /// The whole path with the home folder as `~`: two folders can share a last name.
+    /// Both ends of a longer path are kept, so a warning cannot push the list away.
+    static let maximumPathCharacters = 60
+
+    /// The path with the home folder as `~`: two folders can share a last name.
     static func shortPath(_ path: String, home: String) -> String {
         if path == home { return "~" }
-        return StepText.visible(path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path)
+        let full = StepText.visible(path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path)
+        guard full.count > maximumPathCharacters else { return full }
+        let half = maximumPathCharacters / 2
+        return full.prefix(half) + "…" + full.suffix(half)
     }
 
     /// The shell reports `$PWD` and the kernel a resolved path (`/tmp`, `/private/tmp`).
@@ -197,8 +218,8 @@ enum StepsPanelPolicy {
         bracketedPaste ? "\u{1B}[200~" + text + "\u{1B}[201~" : text
     }
 
-    static let inserted = "At the prompt, not run yet. Press Return there to run it."
-    static let busy = "Something is running in the terminal. Wait until it's ready for a new command."
+    /// The prompt may hold half-typed text, which the panel cannot read back reliably.
+    static let inserted = "Added at the cursor, not run. Check the whole line before pressing Return."
 
     static func copied(_ step: CommandStep) -> String {
         step.isTruncated ? "Copied the part that was kept. The end is missing." : "Copied"
@@ -208,32 +229,41 @@ enum StepsPanelPolicy {
 
     struct Setup: Equatable {
         var explanation: String
-        /// The exact line to add, or nil for a shell without an integration script.
+        /// Opens the shell's startup file, and the line to paste into it. Both nil for a
+        /// shell without an integration script. The app runs neither.
+        var openFile: String?
         var line: String?
     }
 
+    static let openFileStep = "1. Copy this command and run it in the terminal. It opens your shell's settings file."
+    static let lineStep = "2. Copy this line."
+    static let pasteStep = "3. Paste it at the end of the file, save, and open a new tab."
+
     /// Until an authenticated mark arrives, "not set up" and "nothing run yet" look the
-    /// same, so the text covers both. The app starts LOGIN shells, and a login bash reads
-    /// ~/.bash_profile, not ~/.bashrc. The lines match the headers of the bundled scripts
-    /// (asserted by the gate).
+    /// same, so the text covers both. The command comes before the line because both are
+    /// copied: the clipboard must hold the line when the file is open.
+    ///
+    /// The app starts LOGIN shells. A login bash reads only the first of ~/.bash_profile,
+    /// ~/.bash_login and ~/.profile, so creating the first would switch off another one
+    /// that is in use; the command opens whichever bash reads. The lines match the headers
+    /// of the bundled scripts (asserted by the gate).
     static func setup(shell: String) -> Setup {
-        let file: String, line: String
+        let open: String, line: String
         switch shell {
         case "zsh":
-            file = "~/.zshrc"
+            open = "touch ~/.zshrc; open -e ~/.zshrc"
             line = #"[[ -n "$GOBLIN_PORTAL_INTEGRATION" ]] && source "$GOBLIN_PORTAL_INTEGRATION""#
         case "bash":
-            file = "~/.bash_profile (or ~/.profile, if that's the one you have)"
+            open = #"for f in ~/.bash_profile ~/.bash_login ~/.profile; do [ -r "$f" ] && break; done; touch "$f"; open -e "$f""#
             line = #"[[ -n "$GOBLIN_PORTAL_INTEGRATION_BASH" ]] && source "$GOBLIN_PORTAL_INTEGRATION_BASH""#
         case "fish":
-            file = "~/.config/fish/config.fish"
+            open = "mkdir -p ~/.config/fish; touch ~/.config/fish/config.fish; open -e ~/.config/fish/config.fish"
             line = "set -q GOBLIN_PORTAL_INTEGRATION_FISH; and source $GOBLIN_PORTAL_INTEGRATION_FISH"
         default:
             return Setup(explanation: "Steps work with zsh, bash and fish. This terminal is running "
-                         + (shell.isEmpty ? "another shell." : StepText.visible(shell) + "."), line: nil)
+                         + (shell.isEmpty ? "another shell." : StepText.visible(shell) + "."))
         }
-        return Setup(explanation: "Each command you run will show up here. If one just ran and didn't, "
-                     + "Steps isn't set up yet: add this as the last line of \(file), then open a new tab.",
-                     line: line)
+        return Setup(explanation: "Run a command and it appears here. If it doesn't, Steps needs a one-time setup:",
+                     openFile: open, line: line)
     }
 }
