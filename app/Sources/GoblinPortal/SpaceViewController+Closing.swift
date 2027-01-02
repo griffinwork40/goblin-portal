@@ -65,6 +65,7 @@ extension SpaceViewController {
         // cannot fire against a partially-released Space hierarchy.
         // Implementation in SpaceViewController+FirstResponderObserver.swift.
         unsubscribeFromFirstResponderChanges()
+        closeStepsPanel()  // its timer and its listener on a pane
 
         // Close split peers first (including any sub-split peers), before their
         // primary documents, so the splitPeers dictionary is cleared while the

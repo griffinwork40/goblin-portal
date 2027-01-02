@@ -30,6 +30,7 @@ extension SpaceViewController {
         // Implementation in SpaceViewController+FirstResponderObserver.swift.
         if let window = view.window {
             subscribeToFirstResponderChanges(in: window)
+            updateStepsPanelPane()  // it waits for a window that can be seen
         }
     }
 

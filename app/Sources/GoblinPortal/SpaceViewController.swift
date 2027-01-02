@@ -146,10 +146,7 @@ final class SpaceViewController: NSSplitViewController {
 
         fileTree.delegate = self
         documentArea.strip.delegate = self
-        documentArea.strip.apply(
-            background: config.effectiveBackground, foreground: config.effectiveForeground,
-            accent: config.effectiveAccent)
-        documentArea.container.applyDividerColor(config.effectiveForeground)  // +Appearance.swift
+        documentArea.applyChrome(config: config)
 
         // Set the initial divider explicitly. `minimumThickness` alone leaves the
         // sidebar at whatever the split view computes, which is not 220.
@@ -323,6 +320,7 @@ final class SpaceViewController: NSSplitViewController {
         view.window?.isDocumentEdited = hasEditedDocuments
         syncDockAttention()
         syncDockProgress()  // OSC 9;4 Dock progress — SpaceViewController+Progress.swift
+        updateStepsPanelPane()  // SpaceViewController+StepsPanel.swift
     }
 
     // MARK: - Config reload
@@ -333,10 +331,7 @@ final class SpaceViewController: NSSplitViewController {
         for (_, entry) in splitPeers {  // peers not in documents[]
             for peer in entry.allPeerDocuments { peer.apply(config: config) }
         }
-        documentArea.strip.apply(
-            background: config.effectiveBackground, foreground: config.effectiveForeground,
-            accent: config.effectiveAccent)
-        documentArea.container.applyDividerColor(config.effectiveForeground)
+        documentArea.applyChrome(config: config)
         if let doc = activeDocument {  // re-apply padding after ⌘R
             let pad = doc is TerminalPane ? config.terminalPadding : (x: CGFloat(0), y: CGFloat(0))
             documentArea.setTerminalPadding(pad, backgroundColor: config.effectiveBackground)

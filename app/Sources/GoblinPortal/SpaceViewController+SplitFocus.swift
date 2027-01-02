@@ -113,6 +113,8 @@ extension SpaceViewController {
         case #selector(moveFocusLeft(_:)), #selector(moveFocusRight(_:)),
              #selector(moveFocusUp(_:)), #selector(moveFocusDown(_:)):
             return activeDocument.map { hasSplit(for: $0) } ?? false
+        case #selector(toggleStepsPanel(_:)), #selector(focusStepsPanel(_:)):
+            return validateStepsItem(item)
         default:
             return super.validateUserInterfaceItem(item)
         }
