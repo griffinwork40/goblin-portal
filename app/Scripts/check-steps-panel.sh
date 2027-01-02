@@ -88,6 +88,7 @@ MUTANTS=(
   'icon-announced@StepsPanelControls@ACCESSIBLE-ONCE@    override func isAccessibilityElement() -> Bool { false }@    override func isAccessibilityElement() -> Bool { true }\n    override func accessibilityRole() -> NSAccessibility.Role? { .image }'
   'spoken-name-cut@StepsPanelPolicy@ACCESSIBLE-ROWS@title(step, whole: true)@title(step)'
   'keyboard-trap@StepsPanelController+Actions@KEYBOARD-OUT@guard stops.indices.contains(index) else { returnFocus?(); break }@guard stops.indices.contains(index) else { break }'
+  'clock-never-repaints@StepsPanelController@RUNNING@self.syncPresentation(); self.showState() }@self.syncPresentation() }'
   'not-closed-with-window@SpaceViewController+Closing@CLOCK-STOPS@        closeStepsPanel()@        _ = stepsPanel'
 )
 mkdir -p "$TMP/clone"

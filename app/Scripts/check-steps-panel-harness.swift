@@ -171,8 +171,10 @@ MainActor.assumeIsolated {
           && !tree.contains { ["AXImage", "AXCell", "AXColumn"].contains($0.role) || $0.role == "AXStaticText" && $0.name.isEmpty }, "\(tree)")
 
     first.send(text: "sleep 4\r")
-    pump(3.5) { panel.view.headline.stringValue.hasPrefix("Running · 1 s") }
-    check("RUNNING", panel.view.headline.stringValue == "Running · 1 s" && panel.clock != nil,
+    // The clock's phase is arbitrary, so "1 s" can fall between two ticks: take 1 to 3.
+    let counting = ["Running · 1 s", "Running · 2 s", "Running · 3 s"]
+    pump(3.5) { counting.contains(panel.view.headline.stringValue) }
+    check("RUNNING", counting.contains(panel.view.headline.stringValue) && panel.clock != nil,
           "\(panel.view.headline.stringValue), clock \(panel.clock != nil)")
     pump(8) { first.steps.log.runningStep == nil }
     check("FINISHED", panel.view.headline.stringValue == "Last step: finished", panel.view.headline.stringValue)
